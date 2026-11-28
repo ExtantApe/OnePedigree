@@ -8,8 +8,8 @@ layout, server-renderable React components and a Payload CMS plugin.
 
 Part of the [OneOrigin suite](https://github.com/ExtantApe/OnePhylogeny/blob/main/docs/oneorigin/README.md): independent tools, with no subscriptions, that work alone or together.
 
-> **Status: early alpha.** The packages are on npm as `0.1.0-alpha` versions, and the Mac app is on GitHub Releases. 285 automated tests pass:
-> 112 in core, 57 in the React views, 51 in the Payload plugin, 49 in studbook and 16 in the Mac app. The studbook numbers
+> **Status: early alpha.** The packages are on npm as `0.1.0-alpha` versions, and the Mac app is on GitHub Releases. 478 automated tests pass:
+> 112 in core, 57 in the React views, 244 in the Payload plugin, 49 in studbook and 16 in the Mac app. The studbook numbers
 > are checked against textbook values, not yet against a real studbook or PMx run. The schema-version-1 file format is
 > meant to stay; package APIs may still change. The Mac app isn't notarized.
 
