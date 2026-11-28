@@ -81,6 +81,24 @@ export function ensureGuarded(payload: Payload, own: ResolvedOptions, ownGuard: 
   set.add(opts.collection)
 }
 
+const OPTION_ON = 'OnePedigree: the database adapter option allowAdditionalKeys is on, so Payload won’t start or answer queries. Remove it from mongooseAdapter() or set it to false.'
+
+/**
+ * Refuses while the live database adapter has `allowAdditionalKeys` set to anything but `undefined` or `false`. The
+ * value is read from the object queries run on, through its prototype chain and any proxy, every time: a host or a
+ * later plugin can change it after start. A value that can't be read counts as on. Nothing is cached.
+ */
+export function assertAdapterOptions(adapter: unknown): void {
+  if (!adapter || (typeof adapter !== 'object' && typeof adapter !== 'function')) return
+  let v: unknown
+  try {
+    v = Reflect.get(adapter as object, 'allowAdditionalKeys')
+  } catch {
+    throw new Error(OPTION_ON)
+  }
+  if (v !== undefined && v !== false) throw new Error(OPTION_ON)
+}
+
 /** Adapter methods that read or that take a where. Lifecycle methods (connect, destroy, migrations, transactions) are left alone. */
 const QUERIES = ['count', 'countGlobalVersions', 'countVersions', 'deleteMany', 'deleteOne', 'deleteVersions', 'find', 'findDistinct', 'findGlobal', 'findGlobalVersions', 'findOne', 'findVersions', 'queryDrafts', 'updateGlobalVersion', 'updateMany', 'updateOne', 'updateVersion', 'upsert'] as const
 
@@ -88,7 +106,8 @@ const QUERIES = ['count', 'countGlobalVersions', 'countVersions', 'deleteMany', 
  * The database adapter object outlives a dev reload: Payload swaps the config and calls this same object's `init`.
  * So the first time any part of the plugin sees the running instance, it wraps that object once. Its `init` checks
  * the config that is running then, and each query method refuses while the running config isn't recorded as guarded
- * (after trying to guard it), because a query that got this far without the guard may already be unguarded.
+ * (after trying to guard it), because a query that got this far without the guard may already be unguarded. Both
+ * also check the adapter options, on the object the call runs on and on this one, every time.
  */
 export function anchorAdapter(payload: Payload, adapter: unknown, own: ResolvedOptions, ownGuard: unknown): void {
   if (!adapter || typeof adapter !== 'object' || anchored.has(adapter)) return
@@ -106,6 +125,8 @@ export function anchorAdapter(payload: Payload, adapter: unknown, own: ResolvedO
   }
   replace('init', (orig) =>
     function (this: unknown, ...a: unknown[]) {
+      assertAdapterOptions(this)
+      assertAdapterOptions(db)
       ensureGuarded(running(), own, ownGuard)
       return orig.apply(this, a)
     },
@@ -114,9 +135,13 @@ export function anchorAdapter(payload: Payload, adapter: unknown, own: ResolvedO
     replace(name, (orig) =>
       function (this: unknown, ...a: unknown[]) {
         const p = running()
-        if (!own.disabled && !isGuarded(p?.config, own) && !liveOptions(p, own).disabled) {
-          ensureGuarded(p, own, ownGuard)
-          throw refused()
+        if (!own.disabled && !liveOptions(p, own).disabled) {
+          assertAdapterOptions(this)
+          assertAdapterOptions(db)
+          if (!isGuarded(p?.config, own)) {
+            ensureGuarded(p, own, ownGuard)
+            throw refused()
+          }
         }
         return orig.apply(this, a)
       },
@@ -127,5 +152,6 @@ export function anchorAdapter(payload: Payload, adapter: unknown, own: ResolvedO
 /** Every place the plugin sees the running instance: wrap its adapter once, then make sure the running config is guarded. */
 export function checkpoint(payload: Payload, own: ResolvedOptions, ownGuard: unknown): void {
   if (payload?.db) anchorAdapter(payload, payload.db, own, ownGuard)
+  assertAdapterOptions(payload?.db)
   ensureGuarded(payload, own, ownGuard)
 }

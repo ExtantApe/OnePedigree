@@ -5,9 +5,10 @@ import { createParentTermsPreferenceField } from '../src'
 import { buildConfig, createLocalReq, getPayload, inMemoryKVAdapter, type CollectionConfig, type Config, type Payload, type TypedUser } from 'payload'
 
 /** A real Payload instance on an in-memory MongoDB replica set (transactions on). */
-export async function startPayload(config: Omit<Config, 'db' | 'secret'>, options: { disableOnInit?: boolean; replaceDb?: boolean; replaceKv?: boolean } = {}) {
+export async function startPayload(config: Omit<Config, 'db' | 'secret'>, options: { disableOnInit?: boolean; replaceDb?: boolean; replaceKv?: boolean; adapter?: Partial<Parameters<typeof mongooseAdapter>[0]> } = {}) {
   const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } })
-  const adapter = () => mongooseAdapter({ url: mongo.getUri('onepedigree'), ensureIndexes: true })
+  // `adapter` adds options to both adapters: the host's and the one `replaceDb` puts in its place.
+  const adapter = () => mongooseAdapter({ url: mongo.getUri('onepedigree'), ensureIndexes: true, ...options.adapter })
   // getPayload keeps one instance per key for the whole process, so without a key of its own a second start in the
   // same test file would get the first one back (already stopped) instead of a new one.
   const key = `onepedigree-test-${randomUUID()}`
@@ -39,6 +40,8 @@ export async function startPayload(config: Omit<Config, 'db' | 'secret'>, option
   }
   return {
     payload,
+    /** The instance cache key, for calls such as `handleEndpoints` that look the instance up again. */
+    key,
     stop: async () => {
       forget()
       await payload.destroy()

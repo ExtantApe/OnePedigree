@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**This is a security release. Upgrade all four packages to 0.1.0-alpha.25.** If you pass `allowAdditionalKeys` to `mongooseAdapter()`, remove it or set it to `false` before upgrading. With it on, Payload refuses to start or to answer queries, on every supported Payload version.
+
+- **Payload plugin:** the plugin reads the live database adapter's `allowAdditionalKeys` at start and on every query, and refuses while it is anything but unset or `false`. A host that turns it on after start gets every query refused until it is off again.
+- **Payload plugin:** the peer range for `payload` and `@payloadcms/ui` widens from `~3.92.1` to `~3.92.1 || ~3.93.0 || ~3.94.2`. Each minor starts at the release that was tested. On 3.94.2, Payload itself needs Next.js 16.4.5 or later on the 16 line.
+- **CI:** a second job runs typecheck, tests and build with `payload` and the `@payloadcms` packages moved to 3.94.2. The existing job keeps testing the locked 3.92.1.
+- **Mutant script:** M05, M29 and M30 match the current code again, and M28 is retired because the start-time pass repeats what it removed. A new test, `guard-noinit-kv`, checks that the database start alone guards a late collection. M36 to M46 cover the adapter option check, with the new `adapter-options` test.
+
+Tested on 3.92.1 (the locked version), 3.93.0 and 3.94.2, with every `payload` and `@payloadcms` dev dependency on that version: typecheck, the full suite twice, the shape test, the differential tests and the mutant script, all with made-up data on a throwaway MongoDB; the build and the leak check on 3.92.1. Not tested: 3.93.x patches after 3.93.0, 3.94.x patches after 3.94.2, databases other than MongoDB, a dev reload in a real Next.js app, and a real Next.js app on any of the three releases.
+
 ## 0.1.0-alpha.24
 
 **This is a security release. Upgrade all four packages to 0.1.0-alpha.24.** The [Payload plugin README](packages/payload/README.md) has the full rules. The changes below are for the Payload plugin unless they say otherwise. "Access control on" means REST, GraphQL, the Admin, and the Local API with `overrideAccess: false`.

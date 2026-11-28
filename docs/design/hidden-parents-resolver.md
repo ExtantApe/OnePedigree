@@ -10,7 +10,7 @@ The cause is structural. Payload decides what a key means in `getLocalizedPaths`
 
 ## What Payload does today (3.92.1, read from `dist/`)
 
-Installed version in the reference checkout: payload 3.92.1.
+Installed version in the reference checkout: payload 3.92.1. Section "Payload 3.93 and 3.94" below records what changed in those releases.
 
 - `validateQueryPaths` (`dist/database/queryValidation/validateQueryPaths.js`) walks a where object. A key whose lower-case form is `and` or `or`, with an array value, recurses into each item (so `AND`, `Or` count). Every other key goes to `validateSearchParam` once per operator. A non-array value under `and` or `or` is read as a field named `and` or `or` and fails as an unknown field.
 - `validateSearchParam` (`validateSearchParams.js`) turns the key `_id` into `id`, and otherwise applies `incomingPath.replace(/__/g, '.')`. Then it calls `getLocalizedPaths({ collectionSlug, fields, globalSlug, incomingPath, locale, overrideAccess, payload, showHiddenFields })`. The result is an array of `{ collectionSlug, field, path, invalid, complete }` with **one entry per collection the key passes through**. A relationship or join hop completes the current entry and appends the entries of the related collection, so `animal.clutch.mother` gives three entries (host, individuals, cohorts). Inside one entry, groups, tabs, arrays, blocks and locale codes are consumed into `path` (`lgrp.en.herd`) and `field` is the last field matched. An unknown segment, a hidden field (when `overrideAccess` is false), or a polymorphic relationship followed by anything but its own name, `relationTo` or `value` marks the entry `invalid`.
@@ -126,9 +126,24 @@ New `test/hidden-parent-differential.test.ts` (shared body, one file per `hidden
 - README (lines 76 to 79 of `packages/payload/README.md`), the CHANGELOG entries and the Design notes are rewritten after the code works, to say only what the tests cover: which entity kinds, which spellings, which operations. The "Not tested" lines list what the generator does not reach. The round 7 CHANGELOG text that says join names are not rewritten stays true and is folded into the new entry.
 - No test used a `__` key with a nested operand and the raw-key mutant survived: the generator crosses `__` and locale spellings with nested `contains`, `in`, `and` and `or`, and the raw-key lookup is a named mutant.
 
+## Payload 3.93 and 3.94 (2026-11-28)
+
+The peer range widened to `~3.92.1 || ~3.93.0 || ~3.94.2`. Each minor starts at the patch that was tested, so 3.94.0 and 3.94.1 stay outside it.
+
+What was compared, in the published `dist/` of payload, `@payloadcms/db-mongodb`, `@payloadcms/graphql` and `@payloadcms/ui` at 3.92.1, 3.93.0 and 3.94.2:
+
+- `getLocalizedPaths`: since 3.93 a block path resolves through the chosen block all the way down. The entries it returns still carry the field objects from `flattenedFields`, so field identity holds, and the shape test passes on both releases.
+- `validateQueryPaths` and `validateSearchParam`: 3.93 moves the field read check into a new `hasReadAccessToQueryPath` and recurses into joins under `contains`. 3.94 runs `validateQueryPaths` after the access `where` is combined, clones `where` after `beforeOperation`, and merges the related collection's read rule into a nested `contains`. The guard returns the arguments unchanged and runs before all of this, so none of it reaches the guard. The 3.94 changes only make Payload stricter.
+- Unchanged in both: the version field builders, `executeAccess`, the operator list, the REST endpoints and their router, the GraphQL package (its `dist/` is identical in all three), the Local API methods, and the start order (database, then key-value store, then email). No new query entry point, operator or route was found.
+- Other 3.94 changes checked: `findByID` passes the whole request to the adapter, `getPayload` forgets its cached instance when a start fails, and the adapter has a new optional `findDocumentLocks`. None of them skip `beforeOperation` or the global `readVersions` wrap.
+- `@payloadcms/ui` 3.94.2 asks for Next.js 16.4.5 or later on the 16 line. That comes from Payload, not from this plugin.
+
+What was run on 3.93.0 and on 3.94.2, with every `payload` and `@payloadcms` dev dependency on that exact version: typecheck, the full suite twice, the shape test, the four differential files, the mutant script and the build. All passed. CI now runs the suite a second time with 3.94.2 installed, next to the normal job on the locked 3.92.1.
+
 ## Risks
 
-- **Payload internals.** `getLocalizedPaths`, `validateQueryPaths`, `validateSearchParam` and the version builders are exported from the package root but are not documented API, and `PathToQuery` can change in a minor release. The peer range for `payload` becomes `~3.92.1` (`>=3.92.1 <3.93.0`). It is widened one minor at a time, and only after the full suite, the differential test and the mutant script pass on that minor. The shape test (section 1) fails first on a changed return shape. If a function throws or returns a shape the guard does not recognize, the key is refused. The optional `@payloadcms/ui` peer moves to the same range so the two stay on one line.
+- **Payload internals.** `getLocalizedPaths`, `validateQueryPaths`, `validateSearchParam` and the version builders are exported from the package root but are not documented API, and `PathToQuery` can change in a minor release. The peer range for `payload` was `~3.92.1` (`>=3.92.1 <3.93.0`) and is now `~3.92.1 || ~3.93.0 || ~3.94.2` (2026-11-28). It is widened one minor at a time, and only after the full suite, the differential test and the mutant script pass on that minor. The shape test (section 1) fails first on a changed return shape. If a function throws or returns a shape the guard does not recognize, the key is refused. The optional `@payloadcms/ui` peer moves to the same range so the two stay on one line.
+- **Adapter options.** The plugin refuses to run while the MongoDB adapter's `allowAdditionalKeys` is on; the live adapter is checked at start and on every query. An outer adapter that hands queries to a separate inner adapter instance, rather than wrapping or deriving from it, isn't seen by this check. A refused query is a plain error (HTTP 500, with the message in the server log).
 - **Copied lines.** The `__` replacement and the `_id` rule are copied from `validateSearchParam`. The differential test keeps them honest, and a Payload release that changes the replacement shows up as a failing spelling.
 - **Field identity.** Classification compares the field object `getLocalizedPaths` returns with the object in the collection's `flattenedFields`. If a Payload release clones the arrays per call, every leak row fails at once, which the shape test also catches.
 - **Performance.** One `getLocalizedPaths` call per key per field set, which is linear in the key length. `guardedFields` is cached per collection. The readable-id lookup is unchanged. A test resolves a where tree of about 10,000 characters and asserts it finishes within a generous bound (recorded in the PR with the measured time).
@@ -166,7 +181,7 @@ The base probe (cases A to R6) was rerun at 9a72b5e in both modes. The same six 
 
 | Review point | What the note now says |
 | --- | --- |
-| 1. Peer pin | `~3.92.1`, a shape test on `getLocalizedPaths`, widen one minor at a time after suite, differential test and mutants pass |
+| 1. Peer pin | `~3.92.1`, widened to `~3.92.1 || ~3.93.0 || ~3.94.2` on 2026-11-28, a shape test on `getLocalizedPaths`, widen one minor at a time after suite, differential test and mutants pass |
 | 2. Version fields | `buildVersionCollectionFields(payload.config, collectionConfig, true)` passed to `getLocalizedPaths`, no prefix stripping, refuse if the builder throws; no global builder needed because no global version query is resolved |
 | 3. Global version reads | `beforeOperation` is not called by global `findVersions` and `findVersionByID`; the guard wraps `access.readVersions`, which every global version read runs for untrusted callers; fails closed for callers who cannot read every individual |
 | 4. Meta-test | Checks behavior (G1, G3, G4, L and J probes over REST, Local and GraphQL), not that a hook is present |

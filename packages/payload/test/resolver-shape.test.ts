@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startFixture, type Ctx } from './differential.fixture'
 
 /**
- * What the query guard relies on in Payload's `getLocalizedPaths` (pinned to the 3.92 line by the peer range). If a
+ * What the query guard relies on in Payload's `getLocalizedPaths` (the peer range allows 3.92.1, 3.93.0 and 3.94.2 and later patches of each). If a
  * Payload release changes any of these, this file fails before the guard quietly stops seeing a parent field.
  */
 describe('getLocalizedPaths shape', () => {

@@ -2,6 +2,20 @@
 
 Each audit lists what this repo promises, the tests that prove it, and the gaps: those closed in the same pass and those left, with why. Audits run after each feature or fix, and at least every 14 days while the repo has commits. Newest first.
 
+## 2026-11-28: database adapter options
+
+- Promises: the plugin refuses to run while the MongoDB adapter's `allowAdditionalKeys` is anything but unset or `false`. The live adapter is checked at start and on every query, so a value set after start is refused from then on and answered again once it is off.
+- Covered by `adapter-options`: each of `true`, `1`, `'yes'`, `''`, `null` and `0` refuses the start before the host's `onInit` runs; refusal at start with `onInit` off, with the adapter replaced by a later plugin, and with the adapter and key-value store replaced (at `onInit`, and at the email adapter); with both replaced, `onInit` off and no email adapter, the start goes ahead and every Local API and REST query is refused, twice; turning the option on after start refuses Local API and adapter queries until it is off again; the adapter's `init` refuses while it is on; an object derived from the adapter that turns it on is refused; a later plugin that hands Payload a proxy or a derived object reporting it on is refused, and so is a value that throws when read; two instances from one config are checked apart. Controls: an explicit `false` starts and answers over the Local API, the adapter and REST, and adapters without the option (or values that aren't objects) pass.
+- Gaps added: M36 to M46 in `scripts/mutants.mjs` each remove or weaken one part of the check (on queries, on `init`, at checkpoints, which values count as on, reading through the prototype chain, unreadable values, caching, the object a query runs on, and checking after the config is guarded). Every one is killed by `adapter-options`. Each new test except the two controls fails with the check turned off.
+- Gaps skipped (and why): an outer adapter that hands queries to a separate inner adapter instance isn't seen by the check, and is stated in the design notes. A value changed while a query is running isn't covered. Databases other than MongoDB have no such option and aren't tested.
+
+## 2026-11-28: Payload 3.93 and 3.94
+
+- Promises: the peer range (`~3.92.1 || ~3.93.0 || ~3.94.2`) only names minors where the full suite, the differential tests and the mutants pass.
+- Covered: on 3.93.0 and on 3.94.2, typecheck, the full suite twice, `resolver-shape`, the four differential files, `scripts/mutants.mjs` and the build. CI runs the suite on the locked 3.92.1 and again with 3.94.2 installed.
+- Gaps added: the mutant script had drifted from `src`. M05 matched two lines, M29 and M30 pointed at code that moved to `install.ts` or changed shape, and M28 survived. M05, M29 and M30 now match one line each and are killed. `guard-noinit-kv` is new: with `onInit` off, the key-value store replaced and no email adapter, the database start alone guards a collection a later plugin adds. M30 now removes that whole start point and this file kills it.
+- Gaps skipped (and why): M28 is retired. It removed the config-time wrap on globals, which the start-time pass in `install.ts` repeats, so removing it changes nothing a test can see; M29 covers the start-time pass. Patch releases between the tested ones (3.94.0, 3.94.1) are left out of the range. 3.93.x patches after 3.93.0 and 3.94.x after 3.94.2 are inside the range and untested, as 3.92.x after 3.92.1 already was.
+
 ## 2026-11-26: hidden-parents resolver
 
 - Promises: with access control on, a requester who can't read a parent gets the same answer for its ID and for a made-up ID on every filter, sort, distinct, join and version read; a requester who can read it still gets real answers; the guard covers collections, globals, plugin-added entities and internal collections.
