@@ -7,9 +7,9 @@ import { anchorAdapter, checkpoint, ensureGuarded, isGuarded, mark } from './ins
 import { guardedCohortPaths, guardedPaths } from './parentPaths.js'
 import { createParentageField } from './fields.js'
 import { guardGlobalVersions } from './globalGuard.js'
-import { cohortBirthParentBeforeChange, parentageBeforeChange, parentBeforeDelete, rememberAccessMode, SKIP, TRUSTED } from './integrity.js'
+import { cohortBirthParentBeforeChange, parentageBeforeChange, parentBeforeDelete, rememberAccessMode, TRUSTED } from './integrity.js'
 import { resolveOptions } from './mapping.js'
-import { birthParentAfterRead, checkWrittenReferences, dropUnreadableOnDuplicate, keepHiddenBirthParent, keepHiddenCohort, keepHiddenParents, keptParentValidate, KEPT_COHORT, parentageAfterRead, guardParentQueries, refused } from './privacy.js'
+import { birthParentAfterRead, checkRestoredReferences, checkWrittenReferences, dropUnreadableOnDuplicate, keepHiddenBirthParent, keepHiddenCohort, keepHiddenParents, keptParentValidate, KEPT_COHORT, markRestore, noteSentData, releaseRestore, parentageAfterRead, guardParentQueries, refused } from './privacy.js'
 import type { OnePedigreePluginOptions, ResolvedOptions } from './types.js'
 
 const CLIENT = '@extantape/payload-plugin-onepedigree/client'
@@ -159,8 +159,9 @@ export const onePedigree =
           fields: [...fields, ...(opts.admin?.panel === false ? [] : [panelField(opts)])],
           hooks: {
             ...c.hooks,
-            beforeOperation: [...(c.hooks?.beforeOperation ?? []), rememberAccessMode],
-            beforeValidate: [...(c.hooks?.beforeValidate ?? []), keepHiddenParents(opts, TRUSTED, SKIP), keepHiddenCohort(opts, TRUSTED, SKIP), checkWrittenReferences(opts, TRUSTED, SKIP)],
+            beforeOperation: [...(c.hooks?.beforeOperation ?? []), rememberAccessMode, noteSentData, markRestore],
+            afterOperation: [releaseRestore, ...(c.hooks?.afterOperation ?? [])],
+            beforeValidate: [...(c.hooks?.beforeValidate ?? []), checkRestoredReferences(opts, 'individuals'), keepHiddenParents(opts, TRUSTED), keepHiddenCohort(opts, TRUSTED), checkWrittenReferences(opts, TRUSTED)],
             beforeChange: [...(c.hooks?.beforeChange ?? []), parentageBeforeChange(opts)],
             beforeDelete: [...(c.hooks?.beforeDelete ?? []), parentBeforeDelete(opts)],
             // Last, so host hooks never see a redacted value and nothing after it restores an ID.
@@ -176,8 +177,9 @@ export const onePedigree =
           endpoints: [...(Array.isArray(c.endpoints) ? c.endpoints : []), cohortMembersEndpoint(opts)],
           hooks: {
             ...c.hooks,
-            beforeOperation: [...(c.hooks?.beforeOperation ?? []), rememberAccessMode],
-            beforeValidate: [...(c.hooks?.beforeValidate ?? []), keepHiddenBirthParent(opts, TRUSTED, SKIP)],
+            beforeOperation: [...(c.hooks?.beforeOperation ?? []), rememberAccessMode, noteSentData, markRestore],
+            afterOperation: [releaseRestore, ...(c.hooks?.afterOperation ?? [])],
+            beforeValidate: [...(c.hooks?.beforeValidate ?? []), checkRestoredReferences(opts, 'cohorts'), keepHiddenBirthParent(opts, TRUSTED)],
             beforeChange: [...(c.hooks?.beforeChange ?? []), cohortBirthParentBeforeChange(opts)],
             afterRead: [...(c.hooks?.afterRead ?? []), cohortsAfterRead],
           },

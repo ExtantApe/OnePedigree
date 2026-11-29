@@ -67,10 +67,61 @@ recorded mother differs is refused, and so is changing the cohort's mother while
 These checks compare only records the requester can read. Server code with access overridden is
 checked against all records. A save by an editor with limited read access can therefore leave a
 member's mother and the cohort's birthing parent different; if your data must always agree, check
-it in trusted server code. A birthing parent the requester can't read comes back from cohort reads
+it in trusted server code, or with `cohorts.confirmWrite` (below). A birthing parent the requester can't read comes back from cohort reads
 as `{ "private": true }` (null in GraphQL, or with `hiddenRecords: 'omit'`) and is kept as stored
 when they save the cohort. They can't change or remove it, and a cohort can't be saved with a new
 birthing parent the editor can't read.
+
+`cohorts.confirmWrite` is an optional hook for that last check, on writes the plugin could only
+check against what the requester can read. With `birthParentField` set and access control on, the
+plugin calls it after its own checks pass, for:
+
+- every create of an individual, in a cohort or not
+- every update of an individual that changes its parents, reproductive mode or cohort, in any
+  locale, joining or leaving a cohort included
+- every create of a cohort with a birthing parent, and every update that sets, changes or clears a
+  cohort's birthing parent, in any locale
+- every call to the validate endpoint
+
+Drafts, bulk updates, duplicates and version restores are included. When it is asked never depends
+on a stored value the requester can't read, and neither do its arguments: `id` and `cohort` name
+only records the requester can read, and are `null` otherwise. Its answer must not depend on what
+they can read either.
+
+For an individual, the hook is asked once for each cohort the requester can read that the record
+will be in, in any locale. A `locale: 'all'` write can put a record in a different cohort per
+locale, and a duplicate copies the cohorts of every locale, so one write can mean several calls,
+each with one `cohort`. Every call must answer `true`. `cohort` is `null` only when the record will
+be in no cohort the requester can read, and in that case the hook is asked once. A write naming
+more than 32 readable cohorts, a value nested too deep to read, or a value the database can't look
+up as a cohort ID, is refused without asking. A cohort that doesn't exist is left out the same way
+as one the requester can't read. Treat
+`cohort: null` as "no cohort this requester can see", never as permission to join any cohort. Only a return value of exactly `true` lets the write go ahead. Anything else, a throw, a
+rejected promise or no answer within `cohorts.confirmWriteTimeout` milliseconds (default 10000)
+refuses it with one message, `This change to a birthing event (cohort) was not confirmed, so it
+can’t be saved.`, and the error itself isn't shown. The time limit only stops the write waiting;
+the plugin can't stop the hook itself. A hook that answers after the time limit and then writes on
+`req` still commits that write, even though the request it was asked about was refused. It gets
+the write's own `req` (same user and transaction), so it can read with `overrideAccess: true` on
+that `req`. It should only read. In a bulk update,
+anything it writes on that `req` stays written even when the document it was asked about is
+refused, so don't rely on rollback.
+
+```ts
+cohorts: {
+  collection: 'clutches',
+  birthParentField: 'mother',
+  confirmWriteTimeout: 5000,
+  // kind: 'member' | 'birthParent'; operation: 'create' | 'update' | 'validate'
+  // id: the individual or the cohort; cohort: the cohort. Null when new, none, or not readable.
+  confirmWrite: async ({ req, kind, operation, id, cohort }) => myBirthingRules(req, { kind, operation, id, cohort }),
+},
+```
+
+Trusted operations (`overrideAccess: true`) never call it, and without it nothing changes. It isn't
+called for deletes, for an update that changes none of the fields above (a rename, say), for a
+cohort created without a birthing parent, or when the plugin's own checks already refused the
+write.
 
 A member's cohort follows the same rules with access control on. A new or different cohort must be
 one the editor can read; one they can't read gets the same message as one that doesn't exist
@@ -103,8 +154,37 @@ record is kept at its own field and locale. An editor who can't read it can't mo
 field, picker or locale; that gets the same answer as a record that doesn't exist. Parent rows can
 still be reordered or removed.
 
-With localized parent or cohort fields, don't restore versions with `restoreVersion` or the Admin.
-Restore them in trusted code: read the version with `locale: 'all'` and write its values back:
+To keep a stored reference the editor can't read, leave it out of the write or send the
+placeholder or an empty value. A parent row that names no parent but keeps its stored row `id`
+also keeps that row as stored. Sending the stored ID itself back is refused. A parent row naming
+it is refused. The validate endpoint answers the same way for the cohort already stored on the
+record.
+
+Your own `beforeValidate` hooks on these collections run before the plugin's. When an editor who
+can't read a stored reference leaves it out of a write, the plugin still checks the write after
+your hooks have run: if a hook cleared or removed that reference it is put back as stored, if a
+hook replaced it the write is refused, and a parent row a hook changed or removed is kept as stored
+alongside whatever the hook wrote. Parent rows the editor left out stay as stored in the locale
+being written, including when a hook removes the parentage group, sets it to null or removes its
+rows. To change such a reference from a hook, make that change in trusted server code instead.
+
+Have your hooks edit parent rows and parent fields only when they need to. A hook that rewrites
+them on every write will have some saves refused, for records that store a parent the editor
+can't read.
+
+A version restore (`restoreVersion` or the Admin) is checked in every locale against what its
+`user` can read, with access control on or off. A value that user can't read comes back only where
+it is still stored, at the same field and locale; otherwise the restore is refused with the same
+answer as a record that doesn't exist. A `restoreVersion` call with `overrideAccess: true` and no
+`user` can read nothing, so it is checked the same way and can bring back only references still
+stored.
+Give each restore its own `req`. If two restores of the same record run at once on one shared
+`req`, both may be refused, or one may be refused because its version couldn't be checked while
+the other goes through after the full check. A restore whose version couldn't be checked is always
+refused. After a restore fails, a later restore of that record on the same `req` may be refused
+too, so try again with a fresh request.
+To restore such a version anyway, do it in trusted code: read the version with `locale: 'all'` and
+write its values back:
 
 ```ts
 const { parent, version } = await payload.findVersionByID({ collection: 'animals', id: versionId, locale: 'all', depth: 0 })
@@ -122,8 +202,9 @@ birthing parent the requester can read. Trusted duplicates copy everything.
 
 The plugin's request markers live under private keys. Values a caller puts in `context` under the
 plugin's names (`onepedigreeOverrideAccess`, `onepedigreeRawParents` and the cache names) are
-ignored; trusted code passes `overrideAccess: true` or uses `withStoredParents`. Set
-`onepedigreeInternal` only from trusted server code.
+ignored; trusted code passes `overrideAccess: true` or uses `withStoredParents`.
+`onepedigreeInternal` skips the parentage checks only on a trusted operation (`overrideAccess:
+true`). With access control on it switches nothing off.
 
 ## Queries on parent and cohort fields
 
@@ -135,7 +216,9 @@ delete. A refused query gets a 400.
 
 - Parent fields (including the cohort's birthing parent) and the individuals' cohort field can't
   be sorted by, listed as distinct values or filtered below (`dam.name`, `clutch.name`,
-  `clutch.mother`).
+  `clutch.mother`). This holds for every requester with access control on, including one who can
+  read that parent. To find individuals by birthing parent, query the cohorts first
+  (`where[mother][in]=<ids>`), then the individuals by those cohort IDs (`where[clutch][in]=<ids>`).
 - `equals`, `in`, `not_equals` and `not_in` work when the requester can read every ID given (every
   parent, or every cohort). Other operators are refused, in counts and version queries too.
 - `exists` and empty values work only with `hiddenRecords: 'placeholder'`.
@@ -166,7 +249,9 @@ return what they may see. Other globals keep your `readVersions` rule.
   create the cohorts collection with `cohorts.managed`.
 - Plugins that run after this one must keep those two collections, their hooks, their read access
   (field read access included), the database adapter and the key-value store. Collections and
-  globals they add are covered, and their hook lists must stay changeable.
+  globals they add are covered, and their hook lists must stay changeable. Keep the plugin's
+  `beforeOperation` and `afterOperation` hooks on those two collections in their order. Without them, writes and
+  restores are refused where they should go through.
 - Keep `afterRead` hooks you add to those two collections on the requester's access. Don't read the
   record again with `overrideAccess: true` and return that result.
 

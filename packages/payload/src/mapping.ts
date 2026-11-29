@@ -90,6 +90,9 @@ export function slotsAt(doc: unknown, path: string, codes: readonly string[]): {
   return { slots, done: () => finish.reverse().forEach((f) => f()) }
 }
 
+/** Milliseconds `cohorts.confirmWrite` may take: a finite positive number, otherwise the default of 10000. */
+const confirmTimeout = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(v, 2_147_483_647) : 10_000)
+
 export function resolveOptions(o: OnePedigreePluginOptions): ResolvedOptions {
   const mapping = o.fields?.parentage ?? { kind: 'parent-array' as const }
   const parentage =
@@ -111,7 +114,7 @@ export function resolveOptions(o: OnePedigreePluginOptions): ResolvedOptions {
     onReferencedIndividualDelete: o.onReferencedIndividualDelete ?? 'restrict',
     fields: { label: o.fields?.label ?? 'name', identifier: o.fields?.identifier ?? null, sex: o.fields?.sex ?? 'sex', parentage, display: o.fields?.display ?? [] },
     cohorts: o.cohorts
-      ? { collection: o.cohorts.collection, label: o.cohorts.label ?? 'name', managed: o.cohorts.managed ?? false, birthParentField: o.cohorts.birthParentField ?? null }
+      ? { collection: o.cohorts.collection, label: o.cohorts.label ?? 'name', managed: o.cohorts.managed ?? false, birthParentField: o.cohorts.birthParentField ?? null, confirmWrite: typeof o.cohorts.confirmWrite === 'function' ? o.cohorts.confirmWrite : null, confirmWriteTimeout: confirmTimeout(o.cohorts.confirmWriteTimeout) }
       : null,
     limits: { maxDepth: o.limits?.maxDepth ?? 10, maxNodes: o.limits?.maxNodes ?? 500 },
     graphGlobal: `${o.collection}-pedigree-graph`,

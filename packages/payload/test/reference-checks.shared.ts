@@ -207,14 +207,18 @@ export const referenceChecks = (hiddenRecords: 'omit' | 'placeholder') =>
           await animal(`Keep ${field}`, { [field]: { en: readableId(), fr: hiddenId() } }, 'all')
           const key = `Keep ${field}`
           const other = field === 'dam' ? a['Other Dam']! : c['Open 2']!
-          // Left out, empty, a placeholder or the same ID: the hidden value stays.
-          for (const fr of [undefined, null, { private: true }, hiddenId()]) {
+          // Left out, empty or a placeholder: the hidden value stays.
+          for (const fr of [undefined, null, { private: true }]) {
             expect(await refusal(update(key, { [field]: { en: other, ...(fr === undefined ? {} : { fr }) } }, { locale: 'all' }))).toBeNull()
             expect((await stored(a[key]!))[field]).toEqual({ en: other, fr: hiddenId() })
           }
           const replace = await refusal(update(key, { [field]: { en: other, fr: readableId() } }, { locale: 'all' }))
           expect(replace).not.toBeNull()
           expect(replace!.errors.join()).toMatch(/private to you/)
+          // The stored ID itself, which this editor can't read, is refused.
+          expect(await refusal(update(key, { [field]: { en: other, fr: hiddenId() } }, { locale: 'all' }))).toEqual(replace)
+          expect(await refusal(update(key, { [field]: { en: other, fr: NOBODY } }, { locale: 'all' }))).toEqual(replace)
+          expect(await refusal(update(key, { [field]: hiddenId() }, { locale: 'fr' }))).toEqual(await refusal(update(key, { [field]: NOBODY }, { locale: 'fr' })))
           expect((await stored(a[key]!))[field]).toEqual({ en: other, fr: hiddenId() })
         })
       }
@@ -311,6 +315,19 @@ export const referenceChecks = (hiddenRecords: 'omit' | 'placeholder') =>
         expect(await refusal(write({ en: masked, fr: a['Public Dam'] }))).toBeNull()
         const after = (await payload.findByID({ collection: 'clutches' as never, id: litter, depth: 0, locale: 'all' } as never)) as unknown as Loc
         expect(after.birthParent).toEqual({ en: a.Secret, fr: a['Public Dam'] })
+      })
+
+      it('a birthing parent stored in one locale counts only there for a requester who reads every parent', async () => {
+        // Nothing is hidden from this requester, so the keep step plays no part. The stored value names a record
+        // that no longer exists: kept where it is stored, refused like a made-up ID anywhere else.
+        const brood = String((await payload.create({ collection: 'clutches' as never, data: { name: 'Gone parent', birthParent: { en: a['Public Dam'], fr: a['Public Dam'] } } as never, locale: 'all' } as never)).id)
+        await payload.db.updateOne({ collection: 'clutches', id: brood, data: { birthParent: { en: NOBODY, fr: a['Public Dam'] } } } as never)
+        const write = (birthParent: unknown) => () =>
+          payload.update({ collection: 'clutches' as never, id: brood, data: { birthParent } as never, locale: 'all', overrideAccess: false, user: users.admin } as never)
+        expect(await refusal(write({ en: NOBODY, fr: a['Public Dam'] }))).toBeNull()
+        expect((await refusal(write({ en: NOBODY, fr: NOBODY })))?.status).toBe(400)
+        const after = (await payload.findByID({ collection: 'clutches' as never, id: brood, depth: 0, locale: 'all' } as never)) as unknown as Loc
+        expect(after.birthParent).toEqual({ en: NOBODY, fr: a['Public Dam'] })
       })
 
       it('the reference check counts a stored reference only in its own locale when called on its own', async () => {
@@ -435,6 +452,20 @@ export const referenceChecks = (hiddenRecords: 'omit' | 'placeholder') =>
     })
 
     describe('restoring versions', () => {
+      it('a restore that would drop a hidden parent is refused, whatever the caller puts under the trusted name in context', async () => {
+        await animal('Restore drops', { dam: a['Public Dam'] })
+        const id = a['Restore drops']!
+        await payload.update({ collection: 'animals' as never, id, data: { dam: a.Secret } as never })
+        const versions = await payload.findVersions({ collection: 'animals' as never, where: { parent: { equals: id } }, sort: '-createdAt', depth: 0 } as never)
+        const older = (versions.docs as unknown as { id: string; version: Loc }[]).find((v) => JSON.stringify(v.version.dam).includes(a['Public Dam']!))!
+        const restore = (context?: Record<string, unknown>) => () =>
+          payload.restoreVersion({ collection: 'animals' as never, id: older.id, overrideAccess: false, user: users.editor, ...(context ? { context } : {}) } as never)
+        const plain = await refusal(restore())
+        expect(plain?.status).toBe(400)
+        expect(await refusal(restore({ onepedigreeOverrideAccess: true }))).toEqual(plain)
+        expect(JSON.stringify((await stored(id)).dam)).toContain(a.Secret!)
+      })
+
       it('trusted code restores a version with localized parent and cohort values by writing them with access control overridden', async () => {
         await animal('Restore trusted', { dam: { en: a.Secret, fr: a['Public Dam'] }, clutch: { en: c.Closed, fr: c.Open } }, 'all')
         const id = a['Restore trusted']!
@@ -452,6 +483,43 @@ export const referenceChecks = (hiddenRecords: 'omit' | 'placeholder') =>
         const now = await stored(id)
         expect(now.dam).toEqual({ en: a.Secret, fr: a['Public Dam'] })
         expect(now.clutch).toEqual({ en: c.Closed, fr: c.Open })
+      })
+
+      it('a restore is checked in every locale: hidden values still stored in their own locale come back, others are refused', async () => {
+        const all = { dam: { en: a.Secret, fr: a.Secret }, clutch: { en: c.Closed, fr: c.Closed } }
+        await animal('Restore every locale', { name: 'First', ...all }, 'all')
+        const id = a['Restore every locale']!
+        const set = (data: Record<string, unknown>) => payload.update({ collection: 'animals' as never, id, data: data as never, locale: 'all' } as never)
+        await set({ name: 'Second', dam: { en: a.Secret, fr: a['Other Dam'] }, clutch: { en: c.Closed, fr: c['Open 2'] } })
+        const versions = await payload.findVersions({ collection: 'animals' as never, where: { parent: { equals: id } }, sort: 'createdAt', depth: 0, locale: 'all', limit: 50 } as never)
+        const first = (versions.docs as unknown as { id: string; version: Loc }[]).find((v) => (v.version.dam as Loc | undefined)?.fr === a.Secret)!
+        expect(first).toBeTruthy()
+        const restore = (extra: Record<string, unknown> = {}) => () => payload.restoreVersion({ collection: 'animals' as never, id: first.id, overrideAccess: false, user: users.editor, ...extra } as never)
+        // The French values are no longer stored, and this editor can't read them.
+        const local = await refusal(restore())
+        expect(local?.status).toBe(400)
+        expect(local!.errors.join()).toContain('does not exist or you cannot access it')
+        expect((await rest(`/animals/versions/${first.id}`, 'editor', { method: 'POST' })).status).toBe(400)
+        expect((await refusal(restore({ draft: true })))?.status).toBe(400)
+        expect((await refusal(() => payload.restoreVersion({ collection: 'animals' as never, id: first.id } as never)))?.status).toBe(400)
+        expect((await stored(id)).dam).toEqual({ en: a.Secret, fr: a['Other Dam'] })
+        // Stored again in the same places: the version restores, hidden values included.
+        await set(all)
+        await set({ name: 'Third' })
+        expect(await refusal(restore())).toBeNull()
+        const now = await stored(id)
+        expect(now.dam).toEqual(all.dam)
+        expect(now.clutch).toEqual(all.clutch)
+        // A later update on the restore's own request is an ordinary update: a hidden ID it sends is refused.
+        const shared = await createLocalReq({ user: users.editor }, payload)
+        expect(await refusal(() => payload.restoreVersion({ collection: 'animals' as never, id: first.id, overrideAccess: false, user: users.editor, req: shared } as never))).toBeNull()
+        const onShared = await refusal(update('Restore every locale', { dam: a.Secret }, { req: shared }))
+        expect(onShared?.status).toBe(400)
+        expect(onShared).toEqual(await refusal(update('Restore every locale', { dam: NOBODY })))
+        // Payload's own restore flag, passed by a caller on an ordinary update, exempts nothing.
+        const forged = await refusal(update('Restore every locale', { dam: a.Secret }, { context: { isRestoringVersion: true } }))
+        expect(forged).toEqual(await refusal(update('Restore every locale', { dam: NOBODY })))
+        expect(forged?.status).toBe(400)
       })
     })
 

@@ -19,8 +19,8 @@ import { createHash } from 'node:crypto'
 import { addDataAndFileToRequest, APIError, type CollectionSlug, type Endpoint, type PayloadRequest, type Where } from 'payload'
 
 import { checkParentage } from './integrity.js'
-import { childrenWhere, documentAdapter, graphSelect, readCohort, termsFor, toIndividual } from './mapping.js'
-import { readableCohortIds, withStoredParents } from './privacy.js'
+import { childrenWhere, documentAdapter, graphSelect, idsIn, termsFor, toIndividual } from './mapping.js'
+import { noCohortsOnFailure, readableCohortIds, withStoredParents } from './privacy.js'
 import type { ResolvedOptions } from './types.js'
 
 type Doc = Record<string, unknown>
@@ -86,7 +86,7 @@ export function redact(individuals: Individual[], hidden: ReadonlySet<string>, o
 export async function hideCohorts(req: PayloadRequest, opts: ResolvedOptions, individuals: Individual[]): Promise<Individual[]> {
   const ids = [...new Set(individuals.map((i) => i.parentage?.cohort).filter((c): c is string => Boolean(c)))]
   if (!ids.length) return individuals
-  const ok = await readableCohortIds(req, opts, ids)
+  const ok = await readableCohortIds(req, opts, ids).catch(noCohortsOnFailure)
   return individuals.map((ind) => (ind.parentage?.cohort && !ok.has(ind.parentage.cohort) ? { ...ind, parentage: { ...ind.parentage, cohort: null } } : ind))
 }
 
@@ -133,7 +133,7 @@ export async function getPedigree(req: PayloadRequest, opts: ResolvedOptions, id
     const self = (await readable(req, opts.collection, id)) as Doc
     cohortId ??= String(toIndividual(self, opts).parentage?.cohort ?? '') || undefined
     // A cohort the requester can't read is treated as none, the same as one that doesn't exist.
-    if (cohortId && !(await readableCohortIds(req, opts, [cohortId])).has(cohortId)) cohortId = undefined
+    if (cohortId && !(await readableCohortIds(req, opts, [cohortId]).catch(noCohortsOnFailure)).has(cohortId)) cohortId = undefined
     if (cohortId) {
       const { docs } = await req.payload.find({
         collection: opts.collection as CollectionSlug,
@@ -282,7 +282,7 @@ export const validateEndpoint = (opts: ResolvedOptions): Endpoint => ({
       parents,
       reproductiveMode: typeof body.reproductiveMode === 'string' ? (body.reproductiveMode as ReproductiveModeId) : null,
       cohort: typeof body.cohort === 'string' ? body.cohort : null,
-    }, { storedCohort: readCohort(current, opts) })
+    }, { operation: 'validate', involvedCohorts: idsIn(body.cohort) })
     return Response.json({ valid: !issues.some((i) => i.severity === 'error'), issues })
   },
 })

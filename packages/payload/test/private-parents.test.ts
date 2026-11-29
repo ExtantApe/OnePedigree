@@ -194,6 +194,34 @@ describe('saving a record that shows a placeholder', () => {
     expect((await trusted('Q')).parentage?.parents?.map((p) => p.individual).sort()).toEqual([a.P, a.S].sort())
   })
 
+  it('refuses a parent row naming the private parent’s own ID, sent by the keeper', async () => {
+    const NOBODY = '64b0000000000000000000aa'
+    const refusal = async (data: Record<string, unknown>) => {
+      try {
+        await payload.update({ collection: 'animals' as never, id: a.Q!, data: data as never, user: users.keeper, overrideAccess: false })
+      } catch (e) {
+        return ((e as { data?: { errors?: { path: string; message: string }[] } }).data?.errors ?? []).map((x) => `${x.path}: ${x.message}`)
+      }
+      return null
+    }
+    const stored = (await trusted('Q')).parentage!.parents!
+    const [pRow, sRow] = [stored.find((r) => r.individual === a.P)!, stored.find((r) => r.individual === a.S)!]
+    const rows = (individual: string, extra: Record<string, unknown>) => ({ parentage: { parents: [{ ...pRow, individual, ...extra }, sRow] } })
+    for (const extra of [{ role: 'father' }, { kind: 'adoptive' }, {}, { id: undefined }]) {
+      const made = await refusal(rows(NOBODY, extra))
+      expect(made).not.toBeNull()
+      expect(await refusal(rows(a.P!, extra))).toEqual(made)
+    }
+    // The Mother picker: the stored ID is refused.
+    const picker = await refusal({ parentage: { mother: NOBODY } })
+    expect(picker).not.toBeNull()
+    expect(await refusal({ parentage: { mother: a.P } })).toEqual(picker)
+    // A row that keeps the private row's ID and names no parent is that stored row, unchanged.
+    expect(await refusal({ parentage: { parents: [{ id: pRow.id, role: 'father' }, sRow] } })).toBeNull()
+    const after = (await trusted('Q')).parentage!.parents!
+    expect(after.map((r) => [r.individual, r.role]).sort()).toEqual([[a.P, 'mother'], [a.S, 'father']].sort())
+  })
+
   it('lets the keeper change the parents they can see, keeping the private one', async () => {
     const seen = await asUser('keeper', 'Q')
     await payload.update({ collection: 'animals' as never, id: a.Q!, data: { parentage: { ...seen.parentage, father: a.S2 } } as never, user: users.keeper, overrideAccess: false })

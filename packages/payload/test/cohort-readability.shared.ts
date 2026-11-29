@@ -167,7 +167,7 @@ export const cohortReadabilityTests = (hiddenRecords: 'omit' | 'placeholder', { 
       it('keeps a stored cohort the editor cannot read when they save other changes or what they read', async () => {
         const seen = await asUser('editor', 'In closed')
         expect(seen.clutch).toEqual(masked())
-        for (const data of [{ name: 'In closed' }, { clutch: null }, { clutch: seen.clutch }, { clutch: c.Closed }, { sire: a.Plain }]) {
+        for (const data of [{ name: 'In closed' }, { clutch: null }, { clutch: seen.clutch }, { sire: a.Plain }]) {
           expect(await refusal(update('editor', 'In closed', data))).toBeNull()
           expect((await trusted('In closed')).clutch).toBe(c.Closed)
         }
@@ -180,6 +180,16 @@ export const cohortReadabilityTests = (hiddenRecords: 'omit' | 'placeholder', { 
         const readable = await refusal(update('editor', 'In closed', { clutch: c.Open }))
         expect(readable?.errors).toEqual(['clutch: This cohort is private to you, so you can’t change or remove it. Ask someone who can see it.'])
         expect(await refusal(update('editor', 'In closed', { clutch: NOBODY }))).toEqual(readable)
+        expect((await trusted('In closed')).clutch).toBe(c.Closed)
+      })
+
+      it('refuses the stored cohort ID itself, sent by an editor who cannot read it', async () => {
+        const made = await refusal(update('editor', 'In closed', { clutch: NOBODY }))
+        expect(made).not.toBeNull()
+        expect(await refusal(update('editor', 'In closed', { clutch: c.Closed }))).toEqual(made)
+        const bulk = (await payload.update({ collection: 'animals' as never, where: { id: { equals: a['In closed'] } }, data: { clutch: c.Closed } as never, overrideAccess: false, user: users.editor } as never)) as unknown as { docs: unknown[]; errors: unknown[] }
+        expect(bulk.docs.length).toBe(0)
+        expect(bulk.errors.length).toBe(1)
         expect((await trusted('In closed')).clutch).toBe(c.Closed)
       })
 
@@ -201,7 +211,7 @@ export const cohortReadabilityTests = (hiddenRecords: 'omit' | 'placeholder', { 
         await payload.delete({ collection: 'animals' as never, id: made.id })
       })
 
-      it('the validate endpoint answers a hidden cohort the same as a missing one, and accepts the stored one', async () => {
+      it('the validate endpoint answers a hidden cohort the same as a missing one, the stored one included', async () => {
         // The answer names the ID that was sent; everything else must match.
         const validate = async (key: string, cohort: string, who = 'editor') => {
           const res = await callEndpoint(payload, 'animals', '/:id/pedigree/validate', { id: a[key]! }, { user: users[who]!, body: { parents: [], cohort } })
@@ -211,7 +221,7 @@ export const cohortReadabilityTests = (hiddenRecords: 'omit' | 'placeholder', { 
         expect(hidden.body.valid).toBe(false)
         expect(await validate('Plain', NOBODY)).toEqual(hidden)
         expect((await validate('Plain', c.Open!)).body.valid).toBe(true)
-        expect((await validate('In closed', c.Closed!)).body.valid).toBe(true)
+        expect(await validate('In closed', c.Closed!)).toEqual(hidden)
         expect((await validate('Plain', c.Closed!, 'admin')).body.valid).toBe(true)
         expect((await validate('Plain', NOBODY, 'admin')).body.valid).toBe(false)
       })

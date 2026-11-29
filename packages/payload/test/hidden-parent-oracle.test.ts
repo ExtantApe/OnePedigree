@@ -142,3 +142,27 @@ describe('setting a birthing parent does not reveal hidden members', () => {
     expect(said).toEqual([expect.stringMatching(/^mother: 1 member\(s\)/)])
   })
 })
+
+describe('sending back a hidden value', () => {
+  it('refuses a hidden birthing parent’s own ID, and keeps it when it is left out', async () => {
+    await clutch('Keeps hidden mother', { mother: a['Secret Dam'] })
+    const id = c['Keeps hidden mother']!
+    const made = await refusal(asViewer('clutches', id, { mother: NOBODY }))
+    expect(made).not.toBeNull()
+    expect(await refusal(asViewer('clutches', id, { mother: a['Secret Dam'] }))).toEqual(made)
+    for (const data of [{ name: 'Renamed' }, { mother: null }, { mother: { private: true } }]) expect(await refusal(asViewer('clutches', id, data))).toBeNull()
+    expect((await payload.findByID({ collection: 'clutches' as never, id, depth: 0 }) as unknown as { mother: string }).mother).toBe(a['Secret Dam'])
+  })
+
+  it('refuses a hidden parent’s own ID in a role field, and keeps it when it is left out', async () => {
+    await animal('Has hidden dam', { dam: a['Secret Dam'] })
+    const id = a['Has hidden dam']!
+    const made = await refusal(asViewer('animals', id, { dam: NOBODY }))
+    expect(made).not.toBeNull()
+    expect(await refusal(asViewer('animals', id, { dam: a['Secret Dam'] }))).toEqual(made)
+    for (const data of [{ name: 'Renamed' }, { dam: null }, { sire: a['Public Dam'] }]) expect(await refusal(asViewer('animals', id, data))).toBeNull()
+    const bulk = (await payload.update({ collection: 'animals' as never, where: { id: { equals: id } }, data: { dam: a['Secret Dam'] } as never, overrideAccess: false, user: users.viewer } as never)) as unknown as { errors: unknown[] }
+    expect(bulk.errors.length).toBe(1)
+    expect((await payload.findByID({ collection: 'animals' as never, id, depth: 0 }) as unknown as { dam: string }).dam).toBe(a['Secret Dam'])
+  })
+})

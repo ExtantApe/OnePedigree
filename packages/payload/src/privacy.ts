@@ -1,10 +1,10 @@
-import { APIError, validations, ValidationError, type CollectionAfterReadHook, type CollectionBeforeOperationHook, type CollectionBeforeValidateHook, type CollectionSlug, type FieldHook, type PayloadRequest, type Where } from 'payload'
+import { APIError, NotFound, validations, ValidationError, type CollectionAfterOperationHook, type CollectionAfterReadHook, type CollectionBeforeOperationHook, type CollectionBeforeValidateHook, type CollectionSlug, type FieldHook, type PayloadRequest, type Where } from 'payload'
 
 import { isBiologicalKind } from '@extantape/onepedigree-core'
 
 import { getAt, idOf, idsIn, isLocaleMap, isPlainReference, localeCodes, slotsAt, type Slot } from './mapping.js'
 import { fieldSetsFor, resolveKey, strongestHit, Unresolved } from './parentPaths.js'
-import { childReq, TRUSTED_ON } from './request.js'
+import { childReq, isOwnRequest, TRUSTED_ON } from './request.js'
 import type { ResolvedOptions } from './types.js'
 
 /**
@@ -106,10 +106,31 @@ export async function readableIds(req: PayloadRequest, opts: ResolvedOptions, id
 const READABLE_COHORTS = Symbol('onepedigree.readableCohorts')
 
 /**
+ * Thrown by `readableCohortIds` when the cohort lookup fails, for example on a value the database can't take as an ID.
+ * Never an empty answer: each caller decides what a failed lookup means for it, and must fail closed.
+ */
+export class CohortLookupFailed extends Error {
+  constructor() {
+    super('OnePedigree could not look up these cohorts.')
+    this.name = 'CohortLookupFailed'
+  }
+}
+
+/**
+ * For callers where no readable cohort is the safe answer to a failed lookup: a read hides every cohort, a kept
+ * cohort stays as stored, and a new one is refused. Any other error is passed on.
+ */
+export const noCohortsOnFailure = (e: unknown): Set<string> => {
+  if (e instanceof CohortLookupFailed) return new Set()
+  throw e
+}
+
+/**
  * The IDs among `ids` that are cohorts the request's user may read. With `exists`, each must also exist, so a hidden
  * cohort and a made-up ID get the same answer (writes). Without it, a requester whose cohort access is exactly `true`
- * gets every ID back: nothing is hidden from them, so a stored ID shows as stored (reads). An access check or an ID
- * that errors counts as unreadable. Confirmed answers are cached on the request.
+ * gets every ID back: nothing is hidden from them, so a stored ID shows as stored (reads). An access check that errors
+ * counts as not `true`. When the lookup itself fails, this throws `CohortLookupFailed` and caches nothing, so a
+ * failure is never read as an answer. Confirmed answers are cached on the request.
  */
 export async function readableCohortIds(req: PayloadRequest, opts: ResolvedOptions, ids: readonly string[], { exists = false }: { exists?: boolean } = {}): Promise<Set<string>> {
   if (!opts.cohorts || !ids.length) return new Set()
@@ -129,8 +150,8 @@ export async function readableCohortIds(req: PayloadRequest, opts: ResolvedOptio
       const { docs } = await req.payload.find({ collection: slug, where: { id: { in: unknown } } as Where, depth: 0, pagination: false, select: {} as never, overrideAccess: false, req })
       found = new Set((docs as unknown as { id: unknown }[]).map((d) => String(d.id)))
     } catch {
-      // Unreadable, and not cached: the next check asks again.
-      return new Set(ids.filter((id) => cache.get(id)))
+      // Not cached, and never answered from the cache: the whole lookup failed, so the caller refuses or hides.
+      throw new CohortLookupFailed()
     }
     for (const id of unknown) cache.set(id, found.has(id))
   }
@@ -140,11 +161,22 @@ export async function readableCohortIds(req: PayloadRequest, opts: ResolvedOptio
 /** The stored cohort reference on an individual, where the mapping keeps it (null when cohorts are off). */
 const cohortPath = (opts: ResolvedOptions): string | null => (opts.cohorts && opts.fields.parentage.cohort) || null
 
+/**
+ * Writes `value` at `path`. A group missing on the way (left out, or set to null by a host hook) is made, so a kept
+ * value is never dropped with its group; removing a value (`undefined`) makes nothing. Anything else in the way of a
+ * value to keep stops the write.
+ */
 const setAt = (doc: Record<string, unknown>, path: string, value: unknown) => {
   const keys = path.split('.')
   let o: Record<string, unknown> = doc
   for (const k of keys.slice(0, -1)) {
-    if (!o[k] || typeof o[k] !== 'object') return
+    if (o[k] == null) {
+      if (value === undefined) return
+      o[k] = {}
+    } else if (typeof o[k] !== 'object' || Array.isArray(o[k])) {
+      if (value === undefined) return
+      throw new Error(`OnePedigree could not keep the stored value at ${path}.`)
+    }
     o = o[k] as Record<string, unknown>
   }
   if (value === undefined) delete o[keys.at(-1)!]
@@ -187,7 +219,7 @@ export const parentageAfterRead =
     if (cPath) {
       const { slots } = slotsAt(doc, cPath, codes)
       const ids = slots.flatMap((s) => idsIn(s.value).ids)
-      const ok = ids.length ? await readableCohortIds(req, opts, ids) : new Set<string>()
+      const ok = ids.length ? await readableCohortIds(req, opts, ids).catch(noCohortsOnFailure) : new Set<string>()
       for (const s of slots) if (namesHidden(s, ok)) s.set(placeholder ? { private: true } : null)
     }
     const found = parentSlotPaths(opts).map((p) => ({ ...p, ...slotsAt(doc, p.path, codes) }))
@@ -226,15 +258,159 @@ const localizedOnPath = (doc: unknown, path: string, codes: readonly string[]): 
 }
 
 /**
- * Keeps hidden stored values at one path that isn't an array row (a role field, the cohort, a birthing parent). A
- * placeholder, an empty value, the same ID or (per locale) a missing value means "unchanged"; anything else is refused.
- * Handles the plain value and, for a `locale: 'all'` write, each locale.
+ * Records being restored from a version, per request: the stored version, in every locale, by collection and record.
+ * Only `markRestore` adds to it, from the restore's own `beforeOperation`, so nothing a caller passes (Payload's own
+ * `isRestoringVersion` flag included) can stand in for it. Held on the restore's request under a symbol only this
+ * module has: Payload hands the restore's validation hooks a proxy of that request, which reads it through, and its
+ * context object can be replaced by nested reads. An ordinary create, update or delete, and every nested call of the
+ * plugin's, gets a request of its own (see `isOwnRequest`) and never matches, even when it wraps the restore's.
+ *
+ * One record restored twice at once on one request can't be told apart, so the second marks a conflict: both are
+ * then refused (see `checkRestoredReferences`). A successful restore removes its mark (`releaseRestore`). A failed one
+ * leaves it, so a later restore of that record on the same request is refused too; a new request restores normally.
  */
-function keepAt(d: Record<string, unknown>, original: unknown, path: string, codes: readonly string[], hidden: (id: string) => boolean, onRefuse: () => never): void {
+type RestoreMark = { version: unknown; live: number; conflict: boolean }
+const RESTORING = Symbol('onepedigree.restoring')
+/** On the restore's arguments, so its `afterOperation` knows which mark is its own. */
+const RESTORE_KEY = Symbol('onepedigree.restoreKey')
+const restoreKey = (slug: string, id: unknown) => `${slug}\u0000${String(id)}`
+const restoreMarks = (req: unknown): Map<string, RestoreMark> | undefined =>
+  req && typeof req === 'object' ? ((req as { [RESTORING]?: Map<string, RestoreMark> })[RESTORING] ?? undefined) : undefined
+const restoreMark = (req: unknown, slug: string, id: unknown): RestoreMark | undefined =>
+  id != null && !isOwnRequest(req) ? restoreMarks(req)?.get(restoreKey(slug, id)) : undefined
+/** The version being restored, or undefined when this is no restore, or one that can't be told apart from another. */
+const restoredVersion = (req: unknown, slug: string, id: unknown): unknown => {
+  const mark = restoreMark(req, slug, id)
+  return mark && !mark.conflict ? mark.version : undefined
+}
+const restoring = (req: unknown, slug: string, id: unknown): boolean => restoredVersion(req, slug, id) !== undefined
+
+/** The refusal for a restore that overlaps another restore of the same record on the same request. */
+export const RESTORE_OVERLAP = 'Another restore of this record is running on the same request, so this one can’t be saved. Try again.'
+/** The refusal for a restore whose version couldn't be read before it ran. */
+export const RESTORE_UNREAD = 'This version couldn’t be checked right now, so it can’t be restored. Try again.'
+
+/**
+ * Notes a version restore on the individuals or cohorts, so the keep hooks accept the stored IDs the version carries
+ * and `checkRestoredReferences` can check the version in every locale. Reads the version the restore is about to read;
+ * if it can't, the restore is refused.
+ */
+export const markRestore: CollectionBeforeOperationHook = async ({ args, operation, collection }) => {
+  if (operation !== 'restoreVersion') return args
+  const { id, req } = args as { id?: unknown; req?: PayloadRequest }
+  if (id === undefined || id === null || id === '' || !req?.payload) return args
+  let v: { parent?: unknown; version?: unknown } | undefined
+  try {
+    const { docs } = await req.payload.db.findVersions({ collection: collection.slug, limit: 1, locale: 'all', pagination: false, req, where: { id: { equals: id } } as Where })
+    v = docs[0] as typeof v
+  } catch {
+    // A restore that can't be noted can't be checked in every locale, so it doesn't go ahead.
+    throw new APIError(RESTORE_UNREAD, 409)
+  }
+  if (!v) throw new NotFound(req.t)
+  if (v.parent == null || !v.version || typeof v.version !== 'object') throw new APIError(RESTORE_UNREAD, 409)
+  const key = restoreKey(collection.slug, v.parent)
+  let marks = restoreMarks(req)
+  const prior = marks?.get(key)
+  if (prior) {
+    // Another restore of this record on this request is running, or failed: neither can be told apart, so both refuse.
+    prior.conflict = true
+    prior.live += 1
+    return { ...args, [RESTORE_KEY]: key }
+  }
+  if (!marks) {
+    marks = new Map<string, RestoreMark>()
+    Object.defineProperty(req, RESTORING, { value: marks, enumerable: false, configurable: true })
+  }
+  marks.set(key, { version: v.version, live: 1, conflict: false })
+  return { ...args, [RESTORE_KEY]: key }
+}
+
+/** Removes a finished restore's mark once no other restore of that record on the request is running. */
+export const releaseRestore: CollectionAfterOperationHook = ({ args, operation, result }) => {
+  if (operation !== 'restoreVersion') return result
+  const a = args as { req?: unknown; [RESTORE_KEY]?: string }
+  const key = a[RESTORE_KEY]
+  const marks = key ? restoreMarks(a.req) : undefined
+  const mark = key ? marks?.get(key) : undefined
+  if (key && mark && (mark.live -= 1) <= 0) marks!.delete(key)
+  return result
+}
+
+/**
+ * What the caller sent to an update, per operation, before Payload fills the fields they left out with the stored
+ * values. The keep hooks judge a hidden value by what was sent, so a stored ID Payload copied in means "unchanged"
+ * while the same ID sent by the caller is refused like any other. Only `noteSentData` adds to it, keyed by the
+ * operation's own request object (see `rememberAccessMode`), so nothing a caller passes can stand in for it.
+ */
+const SENT = new WeakMap<object, unknown>()
+
+/**
+ * The cohort IDs a duplicate copies from the original, in every locale, keyed like `SENT`. Payload hands the
+ * collection's `beforeChange` hooks only the request locale, so `confirmWrite` learns the other locales' cohorts from
+ * here. Cleared when each create starts.
+ */
+const COPIED = new WeakMap<object, string[]>()
+
+/** The cohort IDs the current duplicate copies (see `COPIED`); empty for any other create. */
+export const copiedCohorts = (req: unknown): string[] => (req && typeof req === 'object' ? (COPIED.get(req) ?? []) : [])
+
+/** A copy of plain objects and arrays, so Payload's later changes to the write don't show in it. */
+const copyPlain = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(copyPlain)
+  if (v && typeof v === 'object') {
+    const proto = Object.getPrototypeOf(v)
+    if (proto !== Object.prototype && proto !== null) return v
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, copyPlain(x)]))
+  }
+  return v
+}
+
+/**
+ * Notes what the caller sent to an update of the individuals or cohorts, for the keep hooks. Must run after
+ * `rememberAccessMode`, which gives the operation its own request. Without the note (for example a host that removed
+ * this hook), the keep hooks judge the filled-in write and refuse a hidden value even where it was left out.
+ */
+export const noteSentData: CollectionBeforeOperationHook = ({ args, operation }) => {
+  const a = args as { data?: unknown; req?: PayloadRequest }
+  if (operation === 'create' && a.req) COPIED.delete(a.req)
+  if (operation !== 'update' && operation !== 'updateByID') return args
+  if (a.req && a.data && typeof a.data === 'object') SENT.set(a.req, copyPlain(a.data))
+  return args
+}
+
+/**
+ * The write to judge: on a restore, the version itself (Payload fills nothing in there); on an update, what the caller
+ * sent; without either, the filled-in write, which fails closed.
+ */
+const sentFor = (req: unknown, restore: boolean, d: Record<string, unknown>): Record<string, unknown> => {
+  if (restore || !req || typeof req !== 'object') return d
+  const s = SENT.get(req)
+  return s && typeof s === 'object' && !Array.isArray(s) ? (s as Record<string, unknown>) : d
+}
+
+/**
+ * Keeps hidden stored values at one path that isn't an array row (a role field, the cohort, a birthing parent). A
+ * value left out, a placeholder, an empty value or (per locale) a missing value means "unchanged"; anything else is
+ * refused, the stored ID itself included. A version restore
+ * (`restore`) carries the stored IDs themselves, so there the same ID also means unchanged. `sent` is what the caller
+ * sent (see `sentFor`); the kept values are written into `d`. Handles the plain value and, for a `locale: 'all'`
+ * write, each locale. When the caller left the value out, the merged write `d` is judged instead, after the host's own
+ * hooks: Payload filled the stored value in there, which counts as unchanged, while a host hook that cleared it is
+ * undone and one that replaced it is refused.
+ */
+function keepAt(d: Record<string, unknown>, sent: Record<string, unknown>, original: unknown, path: string, codes: readonly string[], hidden: (id: string) => boolean, onRefuse: () => never, restore = false): void {
   const before = getAt(original, path)
-  const next = getAt(d, path)
-  if (next === undefined) return
-  const unchanged = (n: unknown, b: string) => n === null || n === '' || isPrivateParent(n) || idOf(n) === b
+  let next = getAt(sent, path)
+  let filledIn = false
+  if (next === undefined) {
+    if (sent === d) return
+    next = getAt(d, path)
+    filledIn = true
+    // Removed from the merged write by a host hook: written back as stored, so Payload doesn't drop it.
+    if (next === undefined) next = null
+  }
+  const unchanged = (n: unknown, b: string) => n === null || n === '' || isPrivateParent(n) || ((restore || filledIn) && idOf(n) === b)
   if (!isLocaleMap(before, codes) && !isLocaleMap(next, codes)) {
     const b = idOf(before)
     if (!b || !hidden(b)) return
@@ -249,31 +425,38 @@ function keepAt(d: Record<string, unknown>, original: unknown, path: string, cod
     if (b && hidden(b)) onRefuse()
     return
   }
-  const sent = isLocaleMap(next, codes) ? next : null
+  const map = isLocaleMap(next, codes) ? next : null
+  const out: Record<string, unknown> = map ? { ...map, ...(isLocaleMap(getAt(d, path), codes) ? (getAt(d, path) as Record<string, unknown>) : {}) } : {}
   for (const [loc, value] of Object.entries(stored)) {
     const b = idOf(value)
     if (!b || !hidden(b)) continue
-    if (!sent) {
+    if (!map) {
       if (unchanged(next, b)) setAt(d, path, { ...stored })
       else onRefuse()
       return
     }
-    if (sent[loc] === undefined || unchanged(sent[loc], b)) sent[loc] = b
+    if (map[loc] === undefined || unchanged(map[loc], b)) out[loc] = b
     else onRefuse()
   }
+  if (map) setAt(d, path, out)
 }
 
 /**
  * The write side of the redaction: on an update with access control, parents the editor may not read are kept as
  * stored. A placeholder, an empty value or a missing row means "unchanged", so saving a form that showed a private
- * parent never erases it; replacing one with another parent is refused. Runs before field validation. With
- * `locale: 'all'`, role fields are kept per locale; parent rows in a localized group or array can't be matched up per
- * locale, so such a write is refused while a hidden parent is stored.
+ * parent never erases it; replacing one with another parent is refused. The stored ID itself, sent by an editor who
+ * can't read it, is refused. A parent row naming it is refused. A version restore
+ * carries the stored IDs, so there they mean unchanged. Runs before field validation. With `locale: 'all'`, role
+ * fields are kept per locale; parent rows in a localized group or array can't be matched up per locale, so such a
+ * write is refused while a hidden parent is stored. Only a trusted operation (access control overridden) skips this.
+ * `skipKey` is kept for callers of the old signature and no longer switches anything off.
  */
 export const keepHiddenParents =
-  (opts: ResolvedOptions, trustedKey: string, skipKey: string): CollectionBeforeValidateHook =>
-  async ({ data, originalDoc, req, operation, context }) => {
-    if (operation !== 'update' || !data || !originalDoc || context[skipKey] || context[trustedKey] === TRUSTED_ON) return data
+  (opts: ResolvedOptions, trustedKey: string, skipKey?: string): CollectionBeforeValidateHook =>
+  async ({ data, originalDoc, req, operation, context, collection }) => {
+    void skipKey
+    if (operation !== 'update' || !data || !originalDoc || context[trustedKey] === TRUSTED_ON) return data
+    const restore = restoring(req, collection?.slug ?? opts.collection, originalDoc.id)
     const codes = localeCodes(req.payload)
     const stored = storedIds(originalDoc, opts, codes)
     if (!stored.length) return data
@@ -283,52 +466,102 @@ export const keepHiddenParents =
     // For `keptParentValidate`: these stored parents stay on this record, so field validation lets them through.
     own(req, KEPT, () => new Map<string, Set<string>>()).set(String(originalDoc.id), hidden)
     const d = data as Record<string, unknown>
+    const sent = sentFor(req, restore, d)
     const m = opts.fields.parentage
 
     if (m.kind === 'role-fields') {
-      for (const path of Object.values(m.roles)) keepAt(d, originalDoc, path, codes, (id) => hidden.has(id), () => refuse(opts, path))
+      for (const path of Object.values(m.roles)) keepAt(d, sent, originalDoc, path, codes, (id) => hidden.has(id), () => refuse(opts, path), restore)
       return d
     }
 
     const rowsPath = `${m.path}.parents`
-    if (localizedOnPath(d, rowsPath, codes) || localizedOnPath(originalDoc, rowsPath, codes)) {
-      if (getAt(d, m.path) !== undefined) refuse(opts, rowsPath)
+    if (localizedOnPath(sent, rowsPath, codes) || localizedOnPath(originalDoc, rowsPath, codes)) {
+      if (getAt(sent, m.path) !== undefined) refuse(opts, rowsPath)
+      // Left out by the caller and missing from the merged write (a host hook took the group or its rows out): put
+      // back as stored, every locale, so the hidden rows aren't dropped. The count below then finds them all.
+      const group = getAt(d, m.path)
+      if (group == null || (!isLocaleMap(group, codes) && getAt(d, rowsPath) === undefined)) {
+        const storedGroup = getAt(originalDoc, m.path)
+        if (isLocaleMap(storedGroup, codes)) setAt(d, m.path, copyPlain(storedGroup))
+        else setAt(d, rowsPath, copyPlain(getAt(originalDoc, rowsPath)))
+      }
+      // Left out by the caller: the merged write must still hold every hidden stored parent, as often as stored.
+      if (sent !== d && getAt(d, m.path) !== undefined) {
+        const count = (doc: unknown) => {
+          const n = new Map<string, number>()
+          for (const sl of slotsAt(doc, `${rowsPath}.${m.individualField}`, codes).slots) {
+            const r = idsIn(sl.value)
+            if (sl.undecided || r.undecided) refuse(opts, rowsPath)
+            for (const id of r.ids) if (hidden.has(id)) n.set(id, (n.get(id) ?? 0) + 1)
+          }
+          return n
+        }
+        const now = count(d)
+        for (const [id, n] of count(originalDoc)) if ((now.get(id) ?? 0) < n) refuse(opts, rowsPath)
+      }
       return d
     }
 
     for (const k of Object.keys(SELECTOR_ROLES) as (keyof typeof SELECTOR_ROLES)[]) {
       const path = `${m.path}.${k}`
-      const next = getAt(d, path)
-      if (next === undefined) continue
       const rows = (getAt(originalDoc, rowsPath) ?? []) as Record<string, unknown>[]
       // The picker shows the biological row with its role (see `createRoleSelectorField`).
       const before = idOf(rows.find((r) => r?.[m.roleField] === SELECTOR_ROLES[k] && isBiologicalKind(r?.[m.kindField] as string | null | undefined))?.[m.individualField])
       if (!before || !hidden.has(before)) continue
+      const next = getAt(sent, path)
       // Leave the picker out of the write: the rows below keep the private parent.
-      if (next === null || isPrivateParent(next) || idOf(next) === before) setAt(d, path, undefined)
-      else refuse(opts, path)
+      if (next === undefined || next === null || isPrivateParent(next) || (restore && idOf(next) === before)) {
+        if (getAt(d, path) !== undefined) setAt(d, path, undefined)
+      } else refuse(opts, path)
     }
 
-    const incoming = getAt(d, rowsPath)
-    if (!Array.isArray(incoming)) return d
+    const incoming = getAt(sent, rowsPath)
+    // Rows the caller didn't send as an array are judged as they stand in the merged write, after the host's own hooks:
+    // the stored rows Payload filled in stay, and a hidden row a host hook removed or changed is put back.
+    const fromSent = Array.isArray(incoming)
+    // Left out by the caller and missing from the merged write (a host hook took the group or its rows out, or the
+    // caller sent the group empty): the stored rows of this locale are put back, and judged below as filled in.
+    if (!fromSent && getAt(d, rowsPath) === undefined) {
+      const storedRows = getAt(originalDoc, rowsPath)
+      if (Array.isArray(storedRows)) setAt(d, rowsPath, (copyPlain(storedRows) as Record<string, unknown>[]).map((r) => (r && typeof r === 'object' ? { ...r, [m.individualField]: idOf(r[m.individualField]) ?? r[m.individualField] } : r)))
+    }
+    const judged = fromSent ? incoming : getAt(d, rowsPath)
+    // Hidden parents are stored, so rows that still can't be found here can't be kept: refused.
+    if (judged === undefined) refuse(opts, rowsPath)
+    // Payload drops rows that aren't objects and fills each sent row's missing fields from the stored row with its ID.
+    const sentRows = (Array.isArray(judged) ? judged : []).filter((r) => r != null && typeof r === 'object' && !Array.isArray(r)) as Record<string, unknown>[]
+    const filled = !fromSent || sent === d ? sentRows : getAt(d, rowsPath)
+    if (!Array.isArray(filled) || filled.length !== sentRows.length) refuse(opts, rowsPath)
     const originals = ((getAt(originalDoc, rowsPath) ?? []) as Record<string, unknown>[]).filter((r) => hidden.has(idOf(r?.[m.individualField]) ?? ''))
     const used = new Set<Record<string, unknown>>()
-    const restore = (row: Record<string, unknown>) => {
+    const keep = (row: Record<string, unknown>) => {
       const match = originals.find((o) => !used.has(o) && row?.id != null && o.id === row.id) ?? originals.find((o) => !used.has(o))
       if (!match) return null
       used.add(match)
       return { ...match, [m.individualField]: idOf(match[m.individualField]) }
     }
     const rows: Record<string, unknown>[] = []
-    for (const row of incoming as Record<string, unknown>[]) {
-      const v = row?.[m.individualField]
-      if (isPrivateParent(v)) {
-        const r = restore(row)
+    for (const [i, sentRow] of sentRows.entries()) {
+      const row = (filled as Record<string, unknown>[])[i] ?? sentRow
+      const v = sentRow[m.individualField]
+      // A placeholder, or a row naming no parent on a stored private row's ID, keeps that stored row as it is.
+      const leftOut = v === undefined && sentRow.id != null && originals.some((o) => !used.has(o) && o.id === sentRow.id)
+      if (isPrivateParent(v) || leftOut) {
+        const r = keep(sentRow)
         if (r) rows.push(r)
         continue
       }
       const id = idOf(v)
-      if (id && hidden.has(id)) {
+      // A stored hidden row Payload filled in, unchanged: kept as stored.
+      const same = !fromSent && id && hidden.has(id) ? originals.find((o) => !used.has(o) && sentRow.id != null && o.id === sentRow.id && idOf(o[m.individualField]) === id) : undefined
+      if (same) {
+        used.add(same)
+        rows.push({ ...same, [m.individualField]: id })
+        continue
+      }
+      // Outside a restore, the row is left as sent and the stored row stays as well, so `checkWrittenReferences` finds
+      // one more copy of the ID than is stored and refuses it, as it would any ID the editor can't read.
+      if (restore && id && hidden.has(id)) {
         const o = originals.find((x) => !used.has(x) && idOf(x[m.individualField]) === id)
         if (o) used.add(o)
       }
@@ -342,25 +575,31 @@ export const keepHiddenParents =
 
 /**
  * The write side of the cohort redaction: on an update with access control, a stored cohort the editor can't read is
- * kept, per locale with `locale: 'all'`. A placeholder, an empty value or the same ID means "unchanged"; another
- * cohort is refused. Runs before field validation. A new or changed cohort is checked in `checkWrittenReferences`.
+ * kept, per locale with `locale: 'all'`. A placeholder or an empty value means "unchanged"; any cohort ID, the stored
+ * one included, is refused (a version restore carries the stored ID, so there it means unchanged). Runs before field
+ * validation. A new or changed cohort is checked in `checkWrittenReferences`. Only a trusted operation skips this;
+ * `skipKey` no longer switches anything off.
  */
 export const keepHiddenCohort =
-  (opts: ResolvedOptions, trustedKey: string, skipKey: string): CollectionBeforeValidateHook =>
-  async ({ data, originalDoc, req, operation, context }) => {
+  (opts: ResolvedOptions, trustedKey: string, skipKey?: string): CollectionBeforeValidateHook =>
+  async ({ data, originalDoc, req, operation, context, collection }) => {
+    void skipKey
     const path = cohortPath(opts)
-    if (!path || operation !== 'update' || !data || !originalDoc || context[skipKey] || context[trustedKey] === TRUSTED_ON) return data
+    if (!path || operation !== 'update' || !data || !originalDoc || context[trustedKey] === TRUSTED_ON) return data
+    const restore = restoring(req, collection?.slug ?? opts.collection, originalDoc.id)
     const codes = localeCodes(req.payload)
     const stored = slotsAt(originalDoc, path, codes).slots.flatMap((s) => idsIn(s.value).ids)
     if (!stored.length) return data
-    const ok = await readableCohortIds(req, opts, stored)
+    // A failed lookup: every stored cohort counts as hidden, so it is kept and nothing replaces it.
+    const ok = await readableCohortIds(req, opts, stored).catch(noCohortsOnFailure)
     const hidden = new Set(stored.filter((id) => !ok.has(id)))
     if (!hidden.size) return data
     // For `keptParentValidate`: this stored cohort stays on this record, so field validation lets it through.
     own(req, KEPT_COHORT, () => new Map<string, Set<string>>()).set(String(originalDoc.id), hidden)
-    keepAt(data as Record<string, unknown>, originalDoc, path, codes, (id) => hidden.has(id), () => {
+    const d = data as Record<string, unknown>
+    keepAt(d, sentFor(req, restore, d), originalDoc, path, codes, (id) => hidden.has(id), () => {
       throw new ValidationError({ collection: opts.collection, errors: [{ path, message: 'This cohort is private to you, so you can’t change or remove it. Ask someone who can see it.' }] })
-    })
+    }, restore)
     return data
   }
 
@@ -395,42 +634,104 @@ const takeStored = (pool: Pool, place: string, id: string): boolean => {
  * kept even when the requester can't read it, but only at the same field path and locale, once for each time it is
  * stored there. Parent rows count as one place, so rows may be reordered or removed; the mother and father pickers
  * are places of their own. Any other shape, or a value nested too deep to read, is refused with the same words as a
- * missing record, so a hidden ID and a made-up one get the same answer. Runs after the keep hooks.
+ * missing record, so a hidden ID and a made-up one get the same answer. Runs after the keep hooks. Only a trusted
+ * operation skips this; `skipKey` no longer switches anything off.
  */
 export const checkWrittenReferences =
-  (opts: ResolvedOptions, trustedKey: string, skipKey: string): CollectionBeforeValidateHook =>
+  (opts: ResolvedOptions, trustedKey: string, skipKey?: string): CollectionBeforeValidateHook =>
   async ({ data, originalDoc, req, operation, context }) => {
-    if ((operation !== 'create' && operation !== 'update') || !data || context[skipKey] || context[trustedKey] === TRUSTED_ON) return data
-    const codes = localeCodes(req.payload)
+    void skipKey
+    if ((operation !== 'create' && operation !== 'update') || !data || context[trustedKey] === TRUSTED_ON) return data
     const prior = operation === 'update' && originalDoc ? originalDoc : null
-    const m = opts.fields.parentage
-    const cPath = cohortPath(opts)
-    const errors = new Map<string, string>()
-    const wanted = { parent: new Map<string, string>(), cohort: new Map<string, string>() }
-    const slotPaths = parentSlotPaths(opts)
-    const pool = prior ? poolOf(prior, [...slotPaths.map((p) => p.path), ...(cPath ? [cPath] : [])], codes) : new Map()
-    const scan = (kind: 'parent' | 'cohort', path: string, errorPath: string) => {
-      for (const s of slotsAt(data, path, codes).slots) {
-        const { ids, undecided } = idsIn(s.value)
-        if (s.undecided || undecided || !isPlainReference(s.value)) {
-          errors.set(errorPath, kind === 'parent' ? PARENT_UNRESOLVED : COHORT_UNRESOLVED)
-          continue
-        }
-        for (const id of ids) if (!takeStored(pool, placeOf(path, s), id) && !wanted[kind].has(id)) wanted[kind].set(id, errorPath)
-      }
-    }
-    for (const { path, row } of slotPaths) scan('parent', path, row && m.kind === 'parent-array' ? `${m.path}.parents` : path)
-    if (cPath) scan('cohort', cPath, cPath)
-    if (wanted.parent.size) {
-      // An ID the database can't parse is as unreadable as a made-up one.
-      const ok = await readableIds(req, opts, [...wanted.parent.keys()], { exists: true }).catch(() => new Set<string>())
-      for (const [id, path] of wanted.parent) if (!ok.has(id)) errors.set(path, PARENT_UNRESOLVED)
-    }
-    if (wanted.cohort.size) {
-      const ok = await readableCohortIds(req, opts, [...wanted.cohort.keys()], { exists: true })
-      for (const [id, path] of wanted.cohort) if (!ok.has(id)) errors.set(path, COHORT_UNRESOLVED)
-    }
+    const errors = await unresolvedReferences(req, opts, data, prior, individualPlaces(opts), localeCodes(req.payload))
     if (errors.size) throw new ValidationError({ collection: opts.collection, errors: [...errors].map(([path, message]) => ({ path, message })) })
+    return data
+  }
+
+/** A place a record holds references: what they name, the field path, and the path a refusal is reported at. */
+type RefPlace = { kind: 'parent' | 'cohort'; path: string; errorPath: string }
+
+/** The individuals' reference places: parent slots (parent rows report at the rows) and the cohort. */
+const individualPlaces = (opts: ResolvedOptions): RefPlace[] => {
+  const m = opts.fields.parentage
+  const cPath = cohortPath(opts)
+  return [
+    ...parentSlotPaths(opts).map(({ path, row }): RefPlace => ({ kind: 'parent', path, errorPath: row && m.kind === 'parent-array' ? `${m.path}.parents` : path })),
+    ...(cPath ? [{ kind: 'cohort' as const, path: cPath, errorPath: cPath }] : []),
+  ]
+}
+
+/**
+ * The refusals for the references in `doc`, by error path: each must be a plain reference, and each ID must be stored
+ * at the same place and locale in `prior` (once per stored copy) or name a record the requester can read that exists.
+ */
+async function unresolvedReferences(req: PayloadRequest, opts: ResolvedOptions, doc: unknown, prior: unknown, places: readonly RefPlace[], codes: readonly string[]): Promise<Map<string, string>> {
+  const errors = new Map<string, string>()
+  const wanted = { parent: new Map<string, string>(), cohort: new Map<string, string>() }
+  const pool: Pool = prior ? poolOf(prior, places.map((p) => p.path), codes) : new Map()
+  for (const { kind, path, errorPath } of places)
+    for (const s of slotsAt(doc, path, codes).slots) {
+      const { ids, undecided } = idsIn(s.value)
+      if (s.undecided || undecided || !isPlainReference(s.value)) {
+        errors.set(errorPath, kind === 'parent' ? PARENT_UNRESOLVED : COHORT_UNRESOLVED)
+        continue
+      }
+      for (const id of ids) if (!takeStored(pool, placeOf(path, s), id) && !wanted[kind].has(id)) wanted[kind].set(id, errorPath)
+    }
+  if (wanted.parent.size) {
+    // An ID the database can't parse is as unreadable as a made-up one.
+    const ok = await readableIds(req, opts, [...wanted.parent.keys()], { exists: true }).catch(() => new Set<string>())
+    for (const [id, path] of wanted.parent) if (!ok.has(id)) errors.set(path, PARENT_UNRESOLVED)
+  }
+  if (wanted.cohort.size) {
+    const ok = await readableCohortIds(req, opts, [...wanted.cohort.keys()], { exists: true }).catch(noCohortsOnFailure)
+    for (const [id, path] of wanted.cohort) if (!ok.has(id)) errors.set(path, COHORT_UNRESOLVED)
+  }
+  return errors
+}
+
+/** The latest stored state of a record in every locale: its newest version when the collection keeps drafts, else the document. */
+async function storedWithLocales(req: PayloadRequest, slug: string, id: unknown): Promise<unknown> {
+  const config = req.payload.collections[slug as CollectionSlug]?.config
+  const where = { id: { equals: id } } as Where
+  if (config?.versions && typeof config.versions === 'object' && config.versions.drafts) {
+    const { docs } = await req.payload.db.findVersions({
+      collection: slug,
+      limit: 1,
+      locale: 'all',
+      pagination: false,
+      req,
+      sort: '-updatedAt',
+      where: { and: [{ parent: { equals: id } }, { latest: { equals: true } }] } as Where,
+    })
+    if (docs[0]) return (docs[0] as { version?: unknown }).version
+  }
+  return req.payload.db.findOne({ collection: slug, locale: 'all', req, where })
+}
+
+/**
+ * Checks a restore in every locale. Each reference must be a plain reference, and each ID must still be stored on the
+ * record at the same place and locale, or name a record the requester can read that exists; otherwise the restore is
+ * refused with the same words as any write naming a missing record. Runs for every restore, with access control
+ * overridden or not. A restore with no user is checked against what nobody can read, so it can bring back only
+ * references still stored; a restore is never treated as trusted. A restore that overlaps another of the same record
+ * on the same request is refused.
+ */
+export const checkRestoredReferences =
+  (opts: ResolvedOptions, kind: 'individuals' | 'cohorts'): CollectionBeforeValidateHook =>
+  async ({ data, originalDoc, req, operation, context, collection }) => {
+    if (operation !== 'update' || !originalDoc) return data
+    const slug = collection?.slug ?? (kind === 'cohorts' ? opts.cohorts?.collection : opts.collection)
+    if (!slug) return data
+    if (restoreMark(req, slug, originalDoc.id)?.conflict) throw new APIError(RESTORE_OVERLAP, 409)
+    const version = restoredVersion(req, slug, originalDoc.id)
+    if (version === undefined) return data
+    const field = opts.cohorts?.birthParentField
+    const places: RefPlace[] = kind === 'individuals' ? individualPlaces(opts) : field ? [{ kind: 'parent', path: field, errorPath: field }] : []
+    if (!places.length) return data
+    const current = await storedWithLocales(req, slug, originalDoc.id)
+    const errors = await unresolvedReferences(req, opts, version, current ?? null, places, localeCodes(req.payload))
+    if (errors.size) throw new ValidationError({ collection: slug, errors: [...errors].map(([path, message]) => ({ path, message })) })
     return data
   }
 
@@ -443,7 +744,7 @@ export const dropUnreadableOnDuplicate =
   (opts: ResolvedOptions, kind: 'parent' | 'cohort', trustedKey: string, row?: string): FieldHook =>
   async ({ value, req }) => {
     if (!req || (req.context as Record<string, unknown>)[trustedKey] === TRUSTED_ON || value === undefined || value === null) return value
-    const readable = async (ids: string[]) => (kind === 'parent' ? readableIds(req, opts, ids) : readableCohortIds(req, opts, ids))
+    const readable = async (ids: string[]) => (kind === 'parent' ? readableIds(req, opts, ids) : readableCohortIds(req, opts, ids).catch(noCohortsOnFailure))
     if (row) {
       if (!Array.isArray(value)) return idsIn(value).ids.length || idsIn(value).undecided ? null : value
       const ids = value.flatMap((r) => idsIn((r as Record<string, unknown>)?.[row]).ids)
@@ -454,7 +755,9 @@ export const dropUnreadableOnDuplicate =
     if (undecided) return null
     if (!ids.length) return value
     const ok = await readable(ids)
-    return ids.every((id) => ok.has(id)) ? value : null
+    if (!ids.every((id) => ok.has(id))) return null
+    if (kind === 'cohort') COPIED.set(req, [...copiedCohorts(req), ...ids])
+    return value
   }
 
 /**
@@ -478,13 +781,15 @@ export const birthParentAfterRead =
 /**
  * The write side for a cohort: a new or changed birthing parent must be an ID, a populated document or a placeholder,
  * in each locale, naming an individual the editor can read; a hidden stored one stays as stored, and a placeholder or
- * empty value means unchanged. Only an update has a stored birthing parent.
+ * empty value means unchanged. The stored ID itself, sent by an editor who can't read it, is refused (a version restore carries it, so there it means unchanged). Only an update has a stored birthing parent. Only a
+ * trusted operation skips this; `skipKey` no longer switches anything off.
  */
 export const keepHiddenBirthParent =
-  (opts: ResolvedOptions, trustedKey: string, skipKey: string): CollectionBeforeValidateHook =>
-  async ({ data, originalDoc, req, operation, context }) => {
+  (opts: ResolvedOptions, trustedKey: string, skipKey?: string): CollectionBeforeValidateHook =>
+  async ({ data, originalDoc, req, operation, context, collection }) => {
+    void skipKey
     const field = opts.cohorts?.birthParentField
-    if (!field || (operation !== 'update' && operation !== 'create') || !data || context[skipKey] || context[trustedKey] === TRUSTED_ON) return data
+    if (!field || (operation !== 'update' && operation !== 'create') || !data || context[trustedKey] === TRUSTED_ON) return data
     const codes = localeCodes(req.payload)
     const prior = operation === 'update' && originalDoc ? originalDoc : null
     const stored = prior ? slotsAt(prior, field, codes).slots.flatMap((s) => idsIn(s.value).ids) : []
@@ -494,7 +799,9 @@ export const keepHiddenBirthParent =
     if (prior && stored.length) {
       const ok = await readableIds(req, opts, stored)
       const hidden = new Set(stored.filter((id) => !ok.has(id)))
-      if (hidden.size) keepAt(data as Record<string, unknown>, prior, field, codes, (id) => hidden.has(id), () => fail('This parent is private to you, so you can’t change or remove it. Ask someone who can see it.'))
+      const restore = restoring(req, collection?.slug ?? opts.cohorts!.collection, prior.id)
+      const d = data as Record<string, unknown>
+      if (hidden.size) keepAt(d, sentFor(req, restore, d), prior, field, codes, (id) => hidden.has(id), () => fail('This parent is private to you, so you can’t change or remove it. Ask someone who can see it.'), restore)
     }
     // A new or changed birthing parent must be one the editor can read; a hidden ID and a made-up one get the same
     // refusal. Only the same locale's stored value counts as stored.
@@ -663,7 +970,7 @@ export const guardParentQueries =
       if (ids.some((id) => !ok.has(id))) throw refused()
     }
     if (cohortIds.length) {
-      const ok = await readableCohortIds(request, opts, cohortIds)
+      const ok = await readableCohortIds(request, opts, cohortIds).catch(noCohortsOnFailure)
       if (cohortIds.some((id) => !ok.has(id))) throw refused()
     }
     return args

@@ -413,4 +413,20 @@ export const hiddenParentQueryTests = (hiddenRecords: 'omit' | 'placeholder') =>
     expect(await msg(id.Zzz!, id.C_Aaa)).toBe('saved')
     expect(await msg(id.Aaa!, id.C_Aaa)).toBe('saved')
   })
+
+  it('finds individuals by birthing parent in two steps: cohorts by parent, then individuals by those cohorts', async () => {
+    await mk('animals', 'Step kid A', { clutch: id.C_Aaa })
+    await mk('animals', 'Step kid Z', { clutch: id.C_Zzz })
+    // A path below the cohort is refused for this requester, even though they can read that birthing parent.
+    expect((await get(`/animals?depth=0&where[clutch.mother][equals]=${id.Aaa}`)).status).toBe(400)
+    // Step one: the cohorts whose birthing parent is a readable ID.
+    const cohorts = (await get(`/clutches?depth=0&where[mother][equals]=${id.Aaa}`)).body.docs as unknown as { id: string; name: string }[]
+    expect(cohorts.map((c) => c.name)).toEqual(['C_Aaa'])
+    // Step two: the individuals in those cohorts, with equals and with in, over REST and the Local API.
+    const ids = cohorts.map((c) => c.id)
+    expect(await names(`/animals?depth=0&where[clutch][equals]=${ids[0]}`)).toEqual(['Step kid A'])
+    expect(await names(`/animals?depth=0&where[clutch][in]=${ids.join(',')}`)).toEqual(['Step kid A'])
+    const local = await payload.find({ collection: 'animals' as never, where: { clutch: { in: ids } } as never, depth: 0, overrideAccess: false, user: viewer } as never)
+    expect((local.docs as unknown as { name: string }[]).map((d) => d.name)).toEqual(['Step kid A'])
+  })
 })
