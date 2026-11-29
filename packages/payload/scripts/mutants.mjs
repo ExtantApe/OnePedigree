@@ -17,13 +17,24 @@ const T = {
   noinitKv: 'test/guard-noinit-kv.test.ts',
   adapter: 'test/adapter-options.test.ts',
   std: 'test/differential-standard-omit.test.ts',
+  cohortOmit: 'test/cohort-readability-omit.test.ts',
+  cohortPlaceholder: 'test/cohort-readability-placeholder.test.ts',
+  refOmit: 'test/reference-checks-omit.test.ts',
+  refPlaceholder: 'test/reference-checks-placeholder.test.ts',
+  refStd: 'test/reference-checks-standard.test.ts',
 }
 const both = [T.omit, T.placeholder]
+const cohort = [T.cohortOmit, T.cohortPlaceholder]
+const refs = [T.refOmit, T.refStd]
+const E = 'src/endpoints.ts'
+const N = 'src/integrity.ts'
 const P = 'src/parentPaths.ts'
 const V = 'src/privacy.ts'
 const G = 'src/globalGuard.ts'
 const L = 'src/plugin.ts'
 const I = 'src/install.ts'
+const M = 'src/mapping.ts'
+const R = 'src/request.ts'
 // The adapter option check, whole, for the mutant that caches its verdict.
 const CHECK = `export function assertAdapterOptions(adapter: unknown): void {
   if (!adapter || (typeof adapter !== 'object' && typeof adapter !== 'function')) return
@@ -88,6 +99,34 @@ const mutants = [
   ['M44 the first passing verdict is kept', I, CHECK, 'let passed = false\n' + CHECK.replace('{\n', '{\n  if (passed) return\n').replace(/\n}$/, '\n  passed = true\n}'), [T.adapter]],
   ['M45 queries check only the wrapped adapter, not the object they run on', I, '          assertAdapterOptions(this)\n          assertAdapterOptions(db)\n', '          assertAdapterOptions(db)\n', [T.adapter]],
   ['M46 adapter options checked only until the config is guarded', I, QUERY_CHECK, '          if (!isGuarded(p?.config, own)) {\n            assertAdapterOptions(this)\n            assertAdapterOptions(db)\n            ensureGuarded(p, own, ownGuard)', [T.adapter]],
+  // Cohort readability.
+  ['M47 a write may set a cohort that does not exist when the editor reads every cohort', N, '[proposal.cohort], { exists: true })', '[proposal.cohort])', cohort],
+  ['M48 a stored cohort is checked again on every write', N, ' && proposal.cohort !== storedCohort', '', cohort],
+  ['M49 reads show an unreadable cohort', V, 'if (namesHidden(s, ok)) s.set(placeholder ? { private: true } : null)', 'if (false && namesHidden(s, ok)) s.set(placeholder ? { private: true } : null)', cohort],
+  ['M50 a cohort access check that errors counts as readable', V, '.catch(() => false)\n    if (all)', '.catch(() => true)\n    if (all)', cohort],
+  ['M51 a stored unreadable cohort may be replaced', V, 'keepAt(data as Record<string, unknown>, originalDoc, path, codes, (id) => hidden.has(id), () => {', 'keepAt(data as Record<string, unknown>, originalDoc, path, codes, () => false, () => {', cohort],
+  ['M52 relatives and pedigree keep an unreadable cohort', E, '(ind.parentage?.cohort && !ok.has(ind.parentage.cohort) ?', '(false ?', cohort],
+  ['M53 the cohort view loads an unreadable cohort', E, "    if (cohortId && !(await readableCohortIds(req, opts, [cohortId])).has(cohortId)) cohortId = undefined\n", '', cohort],
+  ['M54 field validation forgets the kept cohort', L, 'cohortField.split(\'.\'), KEPT_COHORT)', "cohortField.split('.'))", [T.cohortPlaceholder]],
+  ['M55 the pedigree revision is the shared counter', E, "const revision = createHash('sha256').update(JSON.stringify(result)).digest('hex').slice(0, 32)", 'const revision = ((await req.payload.findGlobal({ slug: opts.graphGlobal as never, depth: 0, overrideAccess: true, req })) as { revision?: number })?.revision ?? 0', cohort],
+  ['M56 a written reference may take any shape', V, 'if (s.undecided || undecided || !isPlainReference(s.value)) {', 'if (s.undecided || undecided) {', refs],
+  ['M57 a written cohort need not exist or be readable', V, 'for (const [id, path] of wanted.cohort) if (!ok.has(id)) errors.set(path, COHORT_UNRESOLVED)', 'void ok', refs],
+  ['M58 a duplicate keeps every reference', V, "if (!req || (req.context as Record<string, unknown>)[trustedKey] === TRUSTED_ON ||", 'if (true ||', refs],
+  ['M59 the duplicate hooks are left out', L, 'const fields = duplicateHooks(opts, ', 'const fields = ((_o: unknown, f: Field[]) => f)(opts, ', refs],
+  ['M60 a duplicate keeps every parent row', V, 'return value.filter((r) => !namesHidden(', 'return value.filter((r) => true || !namesHidden(', [T.refStd]],
+  ['M61 cohort filters skip the readability check', V, 'if (cohortIds.some((id) => !ok.has(id))) throw refused()', 'void ok', [T.refOmit]],
+  ['M62 the cohort path is not guarded', P, 'slug === opts.collection && opts.cohorts && opts.fields.parentage.cohort ? [opts.fields.parentage.cohort] : []', '[]', [T.refOmit]],
+  ['M63 the distinct field is not checked', V, "if (typeof a.field === 'string' && strongestHit(resolve(slug, operation, a.field))) throw refused()", '', [T.refOmit]],
+  ['M64 the trusted marker is a plain true', R, "export const TRUSTED_ON = Symbol('onepedigree.trusted')", 'export const TRUSTED_ON = true as unknown as symbol', [T.refOmit]],
+  ['M65 a plain number counts as a raw read', V, 'return v instanceof RawDepth ? v.n : 0', "return v instanceof RawDepth ? v.n : typeof v === 'number' ? v : 0", [T.refOmit]],
+  ['M66 the readable cohort cache sits under a string key', V, "const READABLE_COHORTS = Symbol('onepedigree.readableCohorts')", "const READABLE_COHORTS = 'onepedigreeReadableCohorts' as unknown as symbol", [T.refOmit]],
+  ['M67 locale maps are not opened', M, 'codes.length > 0 && isPlain(v)', 'false && isPlain(v)', refs],
+  ['M68 a create counts the source cohort as stored', N, "storedCohort: operation === 'update' && originalDoc ? readCohort(originalDoc, opts) : null,", 'storedCohort: originalDoc ? readCohort(originalDoc, opts) : null,', refs],
+  ['M69 a stored reference counts in any field', V, "const placeOf = (path: string, s: Slot) => `${path}\\u0000${s.locale ?? ''}`", "const placeOf = (path: string, s: Slot) => `${s.locale ?? ''}`", refs],
+  ['M70 a stored reference counts in any locale', V, "const placeOf = (path: string, s: Slot) => `${path}\\u0000${s.locale ?? ''}`", 'const placeOf = (path: string, s: Slot) => `${path}`', refs],
+  ['M71 a stored reference counts any number of times', V, 'pool.get(place)!.set(id, n - 1)', 'pool.get(place)!.set(id, n)', [T.refStd]],
+  ['M72 slots record no locale', M, 'locale ? `${locale}/${k}` : k)', 'locale)', refs],
+  ['M73 a stored birthing parent counts in any locale', V, 'if (!takeStored(pool, placeOf(field, s), id)) fresh.push(id)', 'if (!(prior && slotsAt(prior, field, codes).slots.some((p) => idsIn(p.value).ids.includes(id)))) fresh.push(id)', [T.refOmit]],
 ]
 
 const only = process.argv.slice(2)

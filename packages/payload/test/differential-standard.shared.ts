@@ -4,7 +4,7 @@ import { createLocalReq, handleEndpoints, type Access, type CollectionConfig, ty
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { onePedigree } from '../src'
-import { startPayload, usersCollection } from './helpers'
+import { startPayload, usersCollection, keyOf } from './helpers'
 import type { Mode } from './differential.fixture'
 
 // The same graphql copy that Payload's schema builder loads; a second copy refuses its schema.
@@ -32,7 +32,7 @@ export function standardFieldsTests(mode: Mode) {
       return JSON.parse(s.replace(/"\d{4}-\d\d-\d\dT[^"]+"/g, '"<ts>"').replace(/"[0-9a-f]{24}"/g, '"<oid>"')) as unknown
     }
     const get = async (p: string) => {
-      const r = await handleEndpoints({ config: payload.config, request: new Request(`http://localhost/api${p}`, { headers: { Authorization: `JWT ${jwt}` } }) })
+      const r = await handleEndpoints({ config: payload.config, payloadInstanceCacheKey: keyOf(payload), request: new Request(`http://localhost/api${p}`, { headers: { Authorization: `JWT ${jwt}` } }) })
       return { status: r.status, body: await r.json() }
     }
     const gql = async (q: string) => {
@@ -48,7 +48,7 @@ export function standardFieldsTests(mode: Mode) {
     beforeAll(async () => {
       ;({ payload, stop } = await startPayload({ collections: [usersCollection, animals], plugins: [onePedigree({ collection: 'animals', mode: 'standard-fields', hiddenRecords: mode })] }))
       viewer = (await payload.create({ collection: 'users', data: { email: 'v@example.com', password: 'a-long-test-password', role: 'viewer' } as never })) as TypedUser
-      const r = await handleEndpoints({ config: payload.config, request: new Request('http://localhost/api/users/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'v@example.com', password: 'a-long-test-password' }) }) })
+      const r = await handleEndpoints({ config: payload.config, payloadInstanceCacheKey: keyOf(payload), request: new Request('http://localhost/api/users/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'v@example.com', password: 'a-long-test-password' }) }) })
       jwt = ((await r.json()) as { token: string }).token
       id.H = String((await payload.create({ collection: 'animals' as never, data: { name: 'H', visibility: 'private' } as never })).id)
       id.kid = String((await payload.create({ collection: 'animals' as never, data: { name: 'kid', parentage: { parents: [{ individual: id.H, role: 'mother' }] } } as never })).id)

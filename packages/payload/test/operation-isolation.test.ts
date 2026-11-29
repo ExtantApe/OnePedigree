@@ -21,8 +21,9 @@ const animals: CollectionConfig = {
   slug: 'animals',
   access: { read, create: write, update: write, delete: write },
   hooks: {
-    // A host hook: touches a cohort on the same request, with access overridden (the Local API default).
-    beforeChange: [
+    // A host hook: touches a cohort on the same request, with access overridden (the Local API default). It runs
+    // before the plugin's own write checks, which come after host hooks.
+    beforeValidate: [
       async ({ req, data, operation }) => {
         if (operation === 'update' && ids.touchClutch) await req.payload.update({ collection: 'clutches' as never, id: ids.touchClutch, data: { name: 'touched' } as never, req })
         if (operation === 'update' && ids.touchClutch) nested++
@@ -151,10 +152,13 @@ describe('a cohort the requester cannot read', () => {
   it('answers the same as a cohort that does not exist', async () => {
     const call = (cohort: string) =>
       callEndpoint(payload, 'animals', '/:id/pedigree/validate', { id: ids.Lone! }, { user: users.viewer!, body: { id: ids.Lone, parents: [{ individual: ids['Public Dam'], role: 'mother' }], cohort } })
-    const hidden = await call(ids['Private clutch']!)
-    const made = await call(NOBODY)
-    expect(hidden.body.valid).toBe(true)
-    expect(hidden.body).toEqual(made.body)
+    // Both are refused; only the ID the caller sent is echoed back, so compare with it relabeled.
+    const sent = async (cohort: string) => JSON.parse(JSON.stringify((await call(cohort)).body).replaceAll(cohort, '<sent>'))
+    const hidden = await sent(ids['Private clutch']!)
+    const made = await sent(NOBODY)
+    expect(hidden.valid).toBe(false)
+    expect(JSON.stringify(hidden)).toContain('UNRESOLVED_COHORT')
+    expect(hidden).toEqual(made)
   })
 
   it('is still checked for trusted server code', async () => {

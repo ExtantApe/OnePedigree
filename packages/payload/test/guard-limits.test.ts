@@ -35,7 +35,7 @@ describe('guard limits fail closed', () => {
   })
 
   it('resolves a where of about 10,000 characters in about the time of a small one', async () => {
-    const where = { or: Array.from({ length: 250 }, (_, i) => ({ 'clutch.name': { equals: `clutch-number-${i}-padding-padding` } })) }
+    const where = { or: Array.from({ length: 250 }, (_, i) => ({ 'mate.name': { equals: `mate-number-${i}-padding-padding-padding` } })) }
     expect(JSON.stringify(where).length).toBeGreaterThan(10_000)
     // Measured against a small query on the same machine at the same moment, so a loaded machine slows both.
     const time = async (w: object) => {
@@ -44,7 +44,7 @@ describe('guard limits fail closed', () => {
       return performance.now() - t
     }
     const small: number[] = []
-    for (let i = 0; i < 3; i++) small.push(await time({ 'clutch.name': { equals: 'x' } }))
+    for (let i = 0; i < 3; i++) small.push(await time({ 'mate.name': { equals: 'x' } }))
     const baseline = [...small].sort((a, b) => a - b)[1]!
     expect(await time(where)).toBeLessThan(baseline * 40 + 1000)
   })

@@ -4,6 +4,18 @@ import { randomUUID } from 'node:crypto'
 import { createParentTermsPreferenceField } from '../src'
 import { buildConfig, createLocalReq, getPayload, inMemoryKVAdapter, type CollectionConfig, type Config, type Payload, type TypedUser } from 'payload'
 
+const keys = new WeakMap<Payload, string>()
+/**
+ * The instance cache key a started Payload was registered under. REST calls through `handleEndpoints` must pass it as
+ * `payloadInstanceCacheKey`, or Payload answers them from its default instance, which in a file that starts several
+ * configs is another config's (often already stopped).
+ */
+export const keyOf = (payload: Payload): string => {
+  const key = keys.get(payload)
+  if (!key) throw new Error('Not started with startPayload')
+  return key
+}
+
 /** A real Payload instance on an in-memory MongoDB replica set (transactions on). */
 export async function startPayload(config: Omit<Config, 'db' | 'secret'>, options: { disableOnInit?: boolean; replaceDb?: boolean; replaceKv?: boolean; adapter?: Partial<Parameters<typeof mongooseAdapter>[0]> } = {}) {
   const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } })
@@ -38,6 +50,7 @@ export async function startPayload(config: Omit<Config, 'db' | 'secret'>, option
     await mongo.stop()
     throw error
   }
+  keys.set(payload, key)
   return {
     payload,
     /** The instance cache key, for calls such as `handleEndpoints` that look the instance up again. */

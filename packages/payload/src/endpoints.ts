@@ -15,11 +15,12 @@ import {
   type ReproductiveModeId,
   roleLabel,
 } from '@extantape/onepedigree-core'
-import { addDataAndFileToRequest, APIError, type CollectionSlug, type Endpoint, type GlobalSlug, type PayloadRequest, type Where } from 'payload'
+import { createHash } from 'node:crypto'
+import { addDataAndFileToRequest, APIError, type CollectionSlug, type Endpoint, type PayloadRequest, type Where } from 'payload'
 
 import { checkParentage } from './integrity.js'
-import { childrenWhere, documentAdapter, graphSelect, termsFor, toIndividual } from './mapping.js'
-import { withStoredParents } from './privacy.js'
+import { childrenWhere, documentAdapter, graphSelect, readCohort, termsFor, toIndividual } from './mapping.js'
+import { readableCohortIds, withStoredParents } from './privacy.js'
 import type { ResolvedOptions } from './types.js'
 
 type Doc = Record<string, unknown>
@@ -81,6 +82,14 @@ export function redact(individuals: Individual[], hidden: ReadonlySet<string>, o
   return { individuals: out, beyond, hiddenSeen }
 }
 
+/** Removes every cohort reference the requester may not read, so no cohort ID, group or mate list shows through. */
+export async function hideCohorts(req: PayloadRequest, opts: ResolvedOptions, individuals: Individual[]): Promise<Individual[]> {
+  const ids = [...new Set(individuals.map((i) => i.parentage?.cohort).filter((c): c is string => Boolean(c)))]
+  if (!ids.length) return individuals
+  const ok = await readableCohortIds(req, opts, ids)
+  return individuals.map((ind) => (ind.parentage?.cohort && !ok.has(ind.parentage.cohort) ? { ...ind, parentage: { ...ind.parentage, cohort: null } } : ind))
+}
+
 async function readable(req: PayloadRequest, collection: string, id: string) {
   return withStoredParents(req, (rawReq) => req.payload.findByID({ collection: collection as CollectionSlug, id, depth: 0, overrideAccess: false, disableErrors: true, req: rawReq }))
 }
@@ -123,6 +132,8 @@ export async function getPedigree(req: PayloadRequest, opts: ResolvedOptions, id
     cohortId = q.get('cohortId') ?? undefined
     const self = (await readable(req, opts.collection, id)) as Doc
     cohortId ??= String(toIndividual(self, opts).parentage?.cohort ?? '') || undefined
+    // A cohort the requester can't read is treated as none, the same as one that doesn't exist.
+    if (cohortId && !(await readableCohortIds(req, opts, [cohortId])).has(cohortId)) cohortId = undefined
     if (cohortId) {
       const { docs } = await req.payload.find({
         collection: opts.collection as CollectionSlug,
@@ -145,7 +156,9 @@ export async function getPedigree(req: PayloadRequest, opts: ResolvedOptions, id
     includeSiblings: both || q.get('includeSiblings') === 'true',
     maxNodes,
   })
-  const { individuals, beyond, hiddenSeen } = redact([...n.document.individuals], new Set(n.unavailable), opts)
+  const redacted = redact([...n.document.individuals], new Set(n.unavailable), opts)
+  const { beyond, hiddenSeen } = redacted
+  const individuals = await hideCohorts(req, opts, redacted.individuals)
   // Names of the cohorts involved that the requester may read (for cohort markers).
   const cohortIds = [...new Set(individuals.map((i) => i.parentage?.cohort).filter((c): c is string => Boolean(c)))]
   const cohorts =
@@ -178,7 +191,9 @@ export async function getPedigree(req: PayloadRequest, opts: ResolvedOptions, id
   const issues: PedigreeIssue[] = [...projection.issues]
   if (hiddenSeen) issues.push({ severity: 'notice', code: 'HIDDEN_RECORD', message: 'Some related records are private and not shown.' })
   const result = { ...projection, issues, truncated: projection.truncated || n.truncated || beyond }
-  const revision = ((await req.payload.findGlobal({ slug: opts.graphGlobal as GlobalSlug, depth: 0, overrideAccess: true, req })) as { revision?: number })?.revision ?? 0
+  // A fingerprint of what this requester received: it changes when their view changes and only then, so it works as a
+  // cache key without moving on records they can't read. Compare it for equality only.
+  const revision = createHash('sha256').update(JSON.stringify(result)).digest('hex').slice(0, 32)
   const orientation = q.get('orientation') === 'horizontal' ? 'horizontal' : 'vertical'
   return {
     schemaVersion: 1 as const,
@@ -212,11 +227,12 @@ const summary = (ind: Individual, opts: ResolvedOptions): Summary => ({
 export async function getRelatives(req: PayloadRequest, opts: ResolvedOptions, id: string) {
   if (!(await readable(req, opts.collection, id))) return null
   const n = await loadNeighborhood(payloadRepository(req, opts), documentAdapter(opts, req.user), { focalIds: [id], ancestorDepth: 1, descendantDepth: 1, includeSiblings: true, maxNodes: opts.limits.maxNodes })
-  const { individuals } = redact([...n.document.individuals], new Set(n.unavailable), opts)
+  const individuals = await hideCohorts(req, opts, redact([...n.document.individuals], new Set(n.unavailable), opts).individuals)
   const index = indexPedigree({ schemaVersion: 1, individuals })
   const at = (x: string): Summary => (index.individuals.get(x)?.data?.private ? { private: true } : summary(index.individuals.get(x)!, opts))
   const self = index.individuals.get(id)!
   const s = getSiblings(index, id)
+  // Cohorts were redacted in `hideCohorts`, so an unreadable one is null here.
   const cohort = self.parentage?.cohort
   const cohortMates = cohort ? [...(index.membersOf.get(cohort) ?? [])].filter((m) => m !== id) : []
   const terms = await termsFor(opts, req.user)
@@ -244,7 +260,8 @@ export const validateEndpoint = (opts: ResolvedOptions): Endpoint => ({
   method: 'post',
   handler: async (req) => {
     const id = String(req.routeParams?.id)
-    if (!(await readable(req, opts.collection, id)) || !(await canUpdate(req, opts, id))) return Response.json({ error: 'Not found' }, { status: 404 })
+    const current = await readable(req, opts.collection, id)
+    if (!current || !(await canUpdate(req, opts, id))) return Response.json({ error: 'Not found' }, { status: 404 })
     await addDataAndFileToRequest(req)
     const body = (req.data ?? {}) as { parents?: unknown; reproductiveMode?: unknown; cohort?: unknown }
     const parents = Array.isArray(body.parents)
@@ -265,7 +282,7 @@ export const validateEndpoint = (opts: ResolvedOptions): Endpoint => ({
       parents,
       reproductiveMode: typeof body.reproductiveMode === 'string' ? (body.reproductiveMode as ReproductiveModeId) : null,
       cohort: typeof body.cohort === 'string' ? body.cohort : null,
-    })
+    }, { storedCohort: readCohort(current, opts) })
     return Response.json({ valid: !issues.some((i) => i.severity === 'error'), issues })
   },
 })

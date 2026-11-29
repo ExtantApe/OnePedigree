@@ -158,7 +158,7 @@ The base probe (cases A to R6) was rerun at 9a72b5e in both modes. The same six 
 | Case | Verdict | Reason |
 | --- | --- | --- |
 | B (readable mother, cohort with a hidden mother vs none) | intended | The outputs match once the clutch id the caller sent is relabeled; same status and shape, no hidden parent shown. |
-| C (hidden cohort vs made-up cohort) | intended | Only the caller's own clutch id differs. A hidden cohort is accepted like a made-up one. |
+| C (hidden cohort vs made-up cohort) | intended | Only the caller's own clutch id differs. Both are refused with `UNRESOLVED_COHORT`, with the same answer. |
 | E (cohort write, hidden conflicting member vs none) | intended | Only the probe's own record names differ; both answer 200 with the same body. |
 | G (visible member with a hidden dam vs no dam) | intended | Same: only the probe's record names differ. |
 | A.validate (guessing a hidden parent on the validate endpoint) | intended | All three answers are `UNRESOLVED_PARENT`; `relatedIds` only echoes the id the caller sent. |

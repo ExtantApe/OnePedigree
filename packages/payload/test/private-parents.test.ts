@@ -5,7 +5,7 @@ import { createLocalReq, handleEndpoints, type Access, type CollectionConfig, ty
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { onePedigree } from '../src'
-import { startPayload, usersCollection } from './helpers'
+import { startPayload, usersCollection, keyOf } from './helpers'
 
 // The CommonJS build, as @payloadcms/graphql loads it (Vite would hand this file the ESM one: another "realm").
 const { graphql } = createRequire(import.meta.url)('graphql') as typeof import('graphql')
@@ -57,7 +57,7 @@ const rest = async (path: string, who: string | null = null, init: RequestInit =
   const headers = new Headers(init.headers)
   if (who) headers.set('Authorization', `JWT ${tokens[who]}`)
   if (init.body) headers.set('Content-Type', 'application/json')
-  const res = await handleEndpoints({ config: payload.config, request: new Request(`http://localhost/api${path}`, { ...init, headers }) })
+  const res = await handleEndpoints({ config: payload.config, payloadInstanceCacheKey: keyOf(payload), request: new Request(`http://localhost/api${path}`, { ...init, headers }) })
   return { status: res.status, body: (await res.json()) as Record<string, unknown> }
 }
 
@@ -74,6 +74,7 @@ beforeAll(async () => {
     users[name] = (await payload.create({ collection: 'users', data: { email: `${name}@example.com`, password: 'a-long-test-password', role: r } as never })) as TypedUser
     const login = await handleEndpoints({
       config: payload.config,
+      payloadInstanceCacheKey: keyOf(payload),
       request: new Request('http://localhost/api/users/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

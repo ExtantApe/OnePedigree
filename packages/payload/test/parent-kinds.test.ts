@@ -2,7 +2,7 @@ import { handleEndpoints, type Access, type CollectionConfig, type Payload, type
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { onePedigree } from '../src'
-import { startPayload, usersCollection } from './helpers'
+import { startPayload, usersCollection, keyOf } from './helpers'
 
 /**
  * Parent kinds (agreed with OneLineage, 2026-11-10): a link's `kind` is stored in its parents row, and a hidden
@@ -35,7 +35,7 @@ const create = async (key: string, data: Record<string, unknown>) => {
   a[key] = String((await payload.create({ collection: 'animals' as never, data: { name: key, ...data } as never })).id)
 }
 const rest = async (path: string) => {
-  const res = await handleEndpoints({ config: payload.config, request: new Request(`http://localhost/api${path}`) })
+  const res = await handleEndpoints({ config: payload.config, payloadInstanceCacheKey: keyOf(payload), request: new Request(`http://localhost/api${path}`) })
   return { status: res.status, body: (await res.json()) as Record<string, unknown> }
 }
 

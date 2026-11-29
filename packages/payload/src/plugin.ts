@@ -1,15 +1,15 @@
 import { PEDIGREE_VIEWS } from '@extantape/onepedigree-core'
-import { databaseKVAdapter, type Access, type CollectionBeforeOperationHook, type CollectionConfig, type Config, type EmailAdapter, type Field, type FieldAccess, type GlobalConfig, type KVAdapterResult, type Payload, type Plugin } from 'payload'
+import { databaseKVAdapter, type Access, type CollectionBeforeOperationHook, type CollectionConfig, type Config, type EmailAdapter, type Field, type FieldAccess, type FieldHook, type GlobalConfig, type KVAdapterResult, type Payload, type Plugin } from 'payload'
 
 import { createCohortsCollection, createIndividualsCollection } from './collections.js'
 import { cohortMembersEndpoint, pedigreeEndpoint, relativesEndpoint, validateEndpoint } from './endpoints.js'
 import { anchorAdapter, checkpoint, ensureGuarded, isGuarded, mark } from './install.js'
-import { guardedPaths } from './parentPaths.js'
+import { guardedCohortPaths, guardedPaths } from './parentPaths.js'
 import { createParentageField } from './fields.js'
 import { guardGlobalVersions } from './globalGuard.js'
 import { cohortBirthParentBeforeChange, parentageBeforeChange, parentBeforeDelete, rememberAccessMode, SKIP, TRUSTED } from './integrity.js'
 import { resolveOptions } from './mapping.js'
-import { birthParentAfterRead, keepHiddenBirthParent, keepHiddenParents, keptParentValidate, parentageAfterRead, guardParentQueries, refused } from './privacy.js'
+import { birthParentAfterRead, checkWrittenReferences, dropUnreadableOnDuplicate, keepHiddenBirthParent, keepHiddenCohort, keepHiddenParents, keptParentValidate, KEPT_COHORT, parentageAfterRead, guardParentQueries, refused } from './privacy.js'
 import type { OnePedigreePluginOptions, ResolvedOptions } from './types.js'
 
 const CLIENT = '@extantape/payload-plugin-onepedigree/client'
@@ -35,7 +35,7 @@ const panelField = (opts: ResolvedOptions): Field => ({
 const graphGlobal = (opts: ResolvedOptions): GlobalConfig => ({
   slug: opts.graphGlobal,
   admin: { hidden: true },
-  // Internal: written in the same transaction as each parentage change (serialization and cache revision).
+  // Internal: written in the same transaction as each parentage change (serialization). Never sent to readers.
   access: { read: () => false, update: () => false },
   fields: [{ name: 'revision', type: 'number', defaultValue: 0 }],
 })
@@ -82,9 +82,26 @@ function mapFieldAt(fields: Field[], path: string[], change: (f: Field) => Field
   })
 }
 
-/** Gives the relationship field at `path` the kept-parent validation. */
-const wrapParentValidate = (fields: Field[], path: string[]): Field[] =>
-  mapFieldAt(fields, path, (f) => (f.type === 'relationship' ? ({ ...f, validate: keptParentValidate(f.validate as never) } as Field) : f))
+/** Gives the relationship field at `path` the kept-parent (or, with `key`, kept-cohort) validation. */
+const wrapParentValidate = (fields: Field[], path: string[], key?: symbol): Field[] =>
+  mapFieldAt(fields, path, (f) => (f.type === 'relationship' ? ({ ...f, validate: keptParentValidate(f.validate as never, key) } as Field) : f))
+
+/** Adds a `beforeDuplicate` hook to the field at `path` (see `dropUnreadableOnDuplicate`). */
+const onDuplicate = (fields: Field[], path: string, hook: FieldHook): Field[] =>
+  mapFieldAt(fields, path.split('.'), (f) => ({ ...f, hooks: { ...(f as { hooks?: object }).hooks, beforeDuplicate: [...((f as { hooks?: { beforeDuplicate?: FieldHook[] } }).hooks?.beforeDuplicate ?? []), hook] } }) as Field)
+
+/** Duplicates copy only the references the requester can read: on parent fields (rows as whole rows) and the cohort. */
+const duplicateHooks = (opts: ResolvedOptions, fields: Field[]): Field[] => {
+  const m = opts.fields.parentage
+  let fs = fields
+  if (m.kind === 'role-fields') for (const p of Object.values(m.roles)) fs = onDuplicate(fs, p, dropUnreadableOnDuplicate(opts, 'parent', TRUSTED))
+  else {
+    fs = onDuplicate(fs, `${m.path}.parents`, dropUnreadableOnDuplicate(opts, 'parent', TRUSTED, m.individualField))
+    for (const k of ['mother', 'father']) fs = onDuplicate(fs, `${m.path}.${k}`, dropUnreadableOnDuplicate(opts, 'parent', TRUSTED))
+  }
+  if (opts.cohorts && m.cohort) fs = onDuplicate(fs, m.cohort, dropUnreadableOnDuplicate(opts, 'cohort', TRUSTED))
+  return fs
+}
 
 /**
  * OnePedigree for Payload. Maps (or creates) an individuals collection,
@@ -134,14 +151,16 @@ export const onePedigree =
               }))]
             : []
         if (opts.disabled) return { ...c, fields: [...c.fields, ...inject] }
-        const fields = parentFieldPaths(opts).reduce((fs, p) => wrapParentValidate(fs, p.split('.')), [...c.fields, ...inject])
+        const cohortField = opts.cohorts ? opts.fields.parentage.cohort : undefined
+        const parentFields = parentFieldPaths(opts).reduce((fs, p) => wrapParentValidate(fs, p.split('.')), [...c.fields, ...inject])
+        const fields = duplicateHooks(opts, cohortField ? wrapParentValidate(parentFields, cohortField.split('.'), KEPT_COHORT) : parentFields)
         return {
           ...c,
           fields: [...fields, ...(opts.admin?.panel === false ? [] : [panelField(opts)])],
           hooks: {
             ...c.hooks,
             beforeOperation: [...(c.hooks?.beforeOperation ?? []), rememberAccessMode],
-            beforeValidate: [...(c.hooks?.beforeValidate ?? []), keepHiddenParents(opts, TRUSTED, SKIP)],
+            beforeValidate: [...(c.hooks?.beforeValidate ?? []), keepHiddenParents(opts, TRUSTED, SKIP), keepHiddenCohort(opts, TRUSTED, SKIP), checkWrittenReferences(opts, TRUSTED, SKIP)],
             beforeChange: [...(c.hooks?.beforeChange ?? []), parentageBeforeChange(opts)],
             beforeDelete: [...(c.hooks?.beforeDelete ?? []), parentBeforeDelete(opts)],
             // Last, so host hooks never see a redacted value and nothing after it restores an ID.
@@ -153,6 +172,7 @@ export const onePedigree =
       if (opts.cohorts && c.slug === opts.cohorts.collection && !opts.disabled)
         return {
           ...c,
+          fields: opts.cohorts.birthParentField ? onDuplicate(c.fields, opts.cohorts.birthParentField, dropUnreadableOnDuplicate(opts, 'parent', TRUSTED)) : c.fields,
           endpoints: [...(Array.isArray(c.endpoints) ? c.endpoints : []), cohortMembersEndpoint(opts)],
           hooks: {
             ...c.hooks,
@@ -202,7 +222,7 @@ export const onePedigree =
       }
       return { ...f, access: { ...(f as { access?: object }).access, read: wrapped } } as Field
     }
-    const tripFields = (slug: string, fields: Field[]): Field[] => guardedPaths(opts, slug).reduce((fs, p) => mapFieldAt(fs, p.split('.'), tripField), fields)
+    const tripFields = (slug: string, fields: Field[]): Field[] => [...guardedPaths(opts, slug), ...guardedCohortPaths(opts, slug)].reduce((fs, p) => mapFieldAt(fs, p.split('.'), tripField), fields)
     if (!opts.disabled) {
       collections = collections.map((c): CollectionConfig => {
         const withGuard = { ...c, hooks: { ...c.hooks, beforeOperation: [...(c.hooks?.beforeOperation ?? []), guard] } }
