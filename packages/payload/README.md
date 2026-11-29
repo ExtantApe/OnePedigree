@@ -230,6 +230,16 @@ role fields) in production; the standard fields declare it.
 - A **Pedigree settings** global: color theme (seven presets, per-view accents, hex editing)
   used by the preview; read it in your frontend to match.
 
+## On its own, and with others
+
+**On its own:** the plugin needs only Payload. It doesn't need OnePhylogeny, OneTaxonomy or any EXTANT APE Payload plugin.
+
+**Needs:** Payload `~3.92.1 || ~3.93.0 || ~3.94.2` and React `>=19` as peer dependencies, with `@payloadcms/ui` optional on the same Payload range. That covers Payload 3.92 and 3.93, and 3.94.2 or a later 3.94 release. A site on 3.95 or later can't install this version. No other EXTANT APE plugin is required.
+
+**Works with:** no other plugin is wired to it yet.
+
+**Color Theory:** no link yet. The Pedigree settings global keeps its own color presets for the pedigree view, set apart from Color Theory.
+
 ## License
 
 [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0). Free for noncommercial use, with attribution; commercial use needs a separate license from EXTANT APE. Versions published before this change remain under MIT.
