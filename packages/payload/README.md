@@ -102,8 +102,12 @@ return what they may see. Other globals keep your `readVersions` rule.
 
 ## Setup requirements
 
-- Use Payload `~3.92.1` (and the same range of `@payloadcms/ui`, if you use it). The range widens
-  one minor version at a time.
+- Use Payload 3.92.1 or later on the 3.92 line, 3.93.0 or later on the 3.93 line, or 3.94.2 or
+  later on the 3.94 line (`~3.92.1 || ~3.93.0 || ~3.94.2`), and the same range of `@payloadcms/ui`
+  if you use it. The range widens one minor version at a time, after the tests pass on it. On
+  3.94.2, Payload itself needs Next.js 16.4.5 or later on the 16 line.
+- Leave `allowAdditionalKeys` unset (or `false`) in `mongooseAdapter()`. With it on,
+  Payload refuses to start or to answer queries.
 - Add the individuals and cohorts collections before this plugin. In managed mode, let the plugin
   create the cohorts collection with `cohorts.managed`.
 - Plugins that run after this one must keep those two collections, their hooks, their read access

@@ -27,3 +27,33 @@ jobs:
       # The source is OnePhylogeny's docs/oneorigin/; the check warns, without failing, when it has moved ahead of the copy.
       - name: OneOrigin brand check
         run: node scripts/oneorigin.mjs check
+  # The lockfile holds the lowest supported Payload (the bottom of the peer range). This job runs the same checks on
+  # the highest supported version, with every payload and @payloadcms package moved together. Keep PAYLOAD_VERSION
+  # equal to the top of the peer range in packages/payload/package.json.
+  payload-highest:
+    name: test (highest supported Payload)
+    runs-on: ubuntu-latest
+    env:
+      PAYLOAD_VERSION: 3.94.2
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Move payload and @payloadcms packages to ${{ env.PAYLOAD_VERSION }}
+        run: |
+          pnpm --filter @extantape/payload-plugin-onepedigree add -D --save-exact "payload@$PAYLOAD_VERSION" "@payloadcms/ui@$PAYLOAD_VERSION" "@payloadcms/db-mongodb@$PAYLOAD_VERSION" "@payloadcms/graphql@$PAYLOAD_VERSION"
+          pnpm --filter @extantape/onepedigree-studbook add -D --save-exact "payload@$PAYLOAD_VERSION" "@payloadcms/db-mongodb@$PAYLOAD_VERSION"
+      - name: Confirm the installed versions
+        run: |
+          for m in packages/payload/node_modules/payload packages/payload/node_modules/@payloadcms/ui packages/payload/node_modules/@payloadcms/db-mongodb packages/payload/node_modules/@payloadcms/graphql packages/studbook/node_modules/payload packages/studbook/node_modules/@payloadcms/db-mongodb; do
+            v="$(node -p "require('./$m/package.json').version")"
+            echo "$m $v"
+            test "$v" = "$PAYLOAD_VERSION"
+          done
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
