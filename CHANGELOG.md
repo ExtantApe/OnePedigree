@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.27
 
 **This is a security release for `@extantape/payload-plugin-onepedigree`. Hosts that set `onepedigreeInternal` in `context` must now also pass `overrideAccess: true` on that call, and must keep the plugin's `beforeOperation` and `afterOperation` hooks on the individuals and cohorts collections in their order. The new `cohorts.confirmWrite` option is optional; leaving it unset changes nothing. A host that sets it must answer `true` to every call for one write, which can ask once per cohort, and must treat `cohort: null` as no cohort the requester can read.**
 
