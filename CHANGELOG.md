@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.25
 
 **This is a security release. Upgrade all four packages to 0.1.0-alpha.25.** If you pass `allowAdditionalKeys` to `mongooseAdapter()`, remove it or set it to `false` before upgrading. With it on, Payload refuses to start or to answer queries, on every supported Payload version.
 
