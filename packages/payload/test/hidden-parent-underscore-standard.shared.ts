@@ -4,7 +4,7 @@ import { createLocalReq, handleEndpoints, type Access, type CollectionConfig, ty
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { onePedigree } from '../src'
-import { startPayload, usersCollection } from './helpers'
+import { startPayload, usersCollection, keyOf } from './helpers'
 
 /**
  * On a standard-fields install the parent fields sit in a group, and GraphQL writes group paths with a double
@@ -30,7 +30,7 @@ export const underscoreStandardTests = (hiddenRecords: 'omit' | 'placeholder') =
   let jwt: string
   const id: Record<string, string> = {}
   const call = async (path: string, init: RequestInit = {}) => {
-    const res = await handleEndpoints({ config: payload.config, request: new Request(`http://localhost/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...(jwt ? { Authorization: `JWT ${jwt}` } : {}) } }) })
+    const res = await handleEndpoints({ config: payload.config, payloadInstanceCacheKey: keyOf(payload), request: new Request(`http://localhost/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...(jwt ? { Authorization: `JWT ${jwt}` } : {}) } }) })
     return { status: res.status, body: (await res.json()) as unknown }
   }
   const gql = async (query: string) => {

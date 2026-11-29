@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { createLocalReq, handleEndpoints, type Access, type CollectionConfig, type Config, type GlobalConfig, type Payload, type TypedUser, type Where } from 'payload'
 
 import { onePedigree } from '../src'
-import { startPayload, usersCollection } from './helpers'
+import { startPayload, usersCollection, keyOf } from './helpers'
 
 /**
  * One fixture for the differential tests: a hidden individual `H` and a made-up id answer alike for a caller who can't
@@ -133,7 +133,7 @@ export async function startFixture(hiddenRecords: Mode, options: { disableOnInit
       continue
     }
     users[r] = (await payload.create({ collection: 'users', data: { email: `${r}@example.com`, password: 'a-long-test-password', role: r } as never })) as TypedUser
-    const res = await handleEndpoints({ config: payload.config, request: new Request('http://localhost/api/users/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `${r}@example.com`, password: 'a-long-test-password' }) }) })
+    const res = await handleEndpoints({ config: payload.config, payloadInstanceCacheKey: keyOf(payload), request: new Request('http://localhost/api/users/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `${r}@example.com`, password: 'a-long-test-password' }) }) })
     jwts[r] = ((await res.json()) as { token: string }).token
   }
   const viewer = users.viewer!
@@ -186,6 +186,7 @@ export async function startFixture(hiddenRecords: Mode, options: { disableOnInit
   const call = async (path: string, init: RequestInit = {}, as: 'viewer' | 'admin' | null = 'viewer') => {
     const r = await handleEndpoints({
       config: payload.config,
+      payloadInstanceCacheKey: keyOf(payload),
       request: new Request(`http://localhost/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...(as ? { Authorization: `JWT ${jwts[as]}` } : {}) } }),
     })
     return { status: r.status, body: (await r.json()) as Body }

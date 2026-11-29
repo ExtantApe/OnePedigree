@@ -12,6 +12,84 @@ export const idOf = (v: unknown): string | null => {
 export const getAt = (doc: unknown, path: string): unknown =>
   path.split('.').reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), doc)
 
+/** Nesting beyond this, in a reference value or on the way to one, can't be decided, and callers treat it as hidden. */
+export const MAX_VALUE_DEPTH = 16
+
+const isPlain = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+
+/** The locale codes of the running config, or none when localization is off. */
+export const localeCodes = (payload: { config: { localization?: unknown } } | undefined): string[] => {
+  const l = payload?.config.localization as { localeCodes?: string[] } | false | undefined
+  return l && Array.isArray(l.localeCodes) ? l.localeCodes : []
+}
+
+/** A value keyed by locale codes, as `locale: 'all'` reads and writes a localized field. */
+export const isLocaleMap = (v: unknown, codes: readonly string[]): v is Record<string, unknown> =>
+  codes.length > 0 && isPlain(v) && !('id' in v) && Object.keys(v).length > 0 && Object.keys(v).every((k) => codes.includes(k))
+
+/**
+ * Every ID a relationship value names, in any shape: a plain ID, a populated document's `id`, `{ value }`, arrays,
+ * nested arrays, locale maps and other objects. `undecided` when the value nests too deep to read through.
+ */
+export function idsIn(v: unknown, depth = 0): { ids: string[]; undecided: boolean } {
+  if (depth > MAX_VALUE_DEPTH) return { ids: [], undecided: true }
+  if (typeof v === 'string') return { ids: v ? [v] : [], undecided: false }
+  if (typeof v === 'number' || typeof v === 'bigint') return { ids: [String(v)], undecided: false }
+  if (!v || typeof v !== 'object') return { ids: [], undecided: false }
+  const parts = Array.isArray(v) ? v : 'id' in v ? [(v as { id: unknown }).id] : Object.values(v)
+  const out = { ids: [] as string[], undecided: false }
+  for (const p of parts) {
+    const r = idsIn(p, depth + 1)
+    out.ids.push(...r.ids)
+    out.undecided ||= r.undecided
+  }
+  return out
+}
+
+/** A relationship value in one of the shapes the plugin writes and reads: empty, an ID, a populated document, or a placeholder. */
+export const isPlainReference = (v: unknown): boolean => {
+  if (v === undefined || v === null || v === '' || typeof v === 'string' || typeof v === 'number') return true
+  if (!isPlain(v)) return false
+  if ('id' in v) return typeof v.id === 'string' || typeof v.id === 'number'
+  return v.private === true && Object.keys(v).length === 1
+}
+
+/** One place a document holds a reference: its value, a setter, and, inside an array row, a way to drop the row. */
+export type Slot = { value: unknown; set: (v: unknown) => void; drop?: () => void; undecided?: boolean; locale?: string }
+
+/**
+ * Every place `path` reaches in `doc`, through groups, array rows and locale maps (one entry per row and locale).
+ * Locale maps are also opened at the end, so `{ en: id, fr: id }` gives two slots. Each slot's `locale` names the
+ * locale keys passed on the way, joined with `/` (empty when none). `done()` applies row drops, replacing each array
+ * that lost rows with a new one. A path nested too deep gives an undecided slot.
+ */
+export function slotsAt(doc: unknown, path: string, codes: readonly string[]): { slots: Slot[]; done: () => void } {
+  const slots: Slot[] = []
+  const finish: (() => void)[] = []
+  const walk = (v: unknown, segs: string[], set: (x: unknown) => void, drop: (() => void) | undefined, depth: number, locale: string): void => {
+    if (depth > MAX_VALUE_DEPTH) return void slots.push({ value: v, set, drop, undecided: true, locale })
+    if (isLocaleMap(v, codes)) {
+      for (const k of Object.keys(v)) walk(v[k], segs, (x) => void (v[k] = x), drop, depth + 1, locale ? `${locale}/${k}` : k)
+      return
+    }
+    if (!segs.length) return void slots.push({ value: v, set, drop, locale })
+    if (Array.isArray(v)) {
+      const dropped = new Set<number>()
+      v.forEach((el, i) => walk(el, segs, (x) => void (v[i] = x), () => void dropped.add(i), depth + 1, locale))
+      finish.push(() => {
+        if (dropped.size) set(v.filter((_, i) => !dropped.has(i)))
+      })
+      return
+    }
+    if (!isPlain(v)) return
+    const [head, ...rest] = segs as [string, ...string[]]
+    if (!(head in v)) return
+    walk(v[head], rest, (x) => (x === undefined ? void delete v[head] : void (v[head] = x)), drop, depth + 1, locale)
+  }
+  if (isPlain(doc)) walk(doc, path.split('.'), () => {}, undefined, 0, '')
+  return { slots, done: () => finish.reverse().forEach((f) => f()) }
+}
+
 export function resolveOptions(o: OnePedigreePluginOptions): ResolvedOptions {
   const mapping = o.fields?.parentage ?? { kind: 'parent-array' as const }
   const parentage =

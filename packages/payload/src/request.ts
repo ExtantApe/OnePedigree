@@ -1,5 +1,11 @@
 import { isolateObjectProperty, type PayloadRequest } from 'payload'
 
+/** Set per operation: whether access control is overridden (trusted server code), so parent readability is not checked. */
+export const TRUSTED = 'onepedigreeOverrideAccess'
+/** The value of `TRUSTED` for a trusted operation. Only the plugin holds it, so a value a caller puts in `context` reads as untrusted. */
+export const TRUSTED_ON = Symbol('onepedigree.trusted')
+export const isTrusted = (context: Record<string, unknown> | undefined): boolean => context?.[TRUSTED] === TRUSTED_ON
+
 /**
  * A request for one of the plugin's own nested reads or writes. It shares the caller's user, headers, locale and
  * transaction, and has its own `context` (a copy of the caller's, plus `context`) and its own data loader.

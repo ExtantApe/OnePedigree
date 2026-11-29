@@ -4,7 +4,7 @@ import { createLocalReq, handleEndpoints, type Access, type CollectionConfig, ty
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { onePedigree } from '../src'
-import { startPayload, usersCollection } from './helpers'
+import { startPayload, usersCollection, keyOf } from './helpers'
 
 /**
  * A parent the reader may not read must not show through a query either: sorting by it, filtering by it (from the
@@ -59,6 +59,7 @@ export const hiddenParentQueryTests = (hiddenRecords: 'omit' | 'placeholder') =>
   const call = async (path: string, init: RequestInit = {}, auth = true) => {
     const res = await handleEndpoints({
       config: payload.config,
+      payloadInstanceCacheKey: keyOf(payload),
       request: new Request(`http://localhost/api${path}`, { ...init, headers: { ...(init.headers as object), ...(auth ? { Authorization: `JWT ${jwt}` } : {}) } }),
     })
     return { status: res.status, body: (await res.json()) as Body }

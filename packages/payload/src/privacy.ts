@@ -1,10 +1,10 @@
-import { APIError, validations, ValidationError, type CollectionAfterReadHook, type CollectionBeforeOperationHook, type CollectionBeforeValidateHook, type CollectionSlug, type PayloadRequest, type Where } from 'payload'
+import { APIError, validations, ValidationError, type CollectionAfterReadHook, type CollectionBeforeOperationHook, type CollectionBeforeValidateHook, type CollectionSlug, type FieldHook, type PayloadRequest, type Where } from 'payload'
 
 import { isBiologicalKind } from '@extantape/onepedigree-core'
 
-import { getAt, idOf } from './mapping.js'
+import { getAt, idOf, idsIn, isLocaleMap, isPlainReference, localeCodes, slotsAt, type Slot } from './mapping.js'
 import { fieldSetsFor, resolveKey, strongestHit, Unresolved } from './parentPaths.js'
-import { childReq } from './request.js'
+import { childReq, TRUSTED_ON } from './request.js'
 import type { ResolvedOptions } from './types.js'
 
 /**
@@ -15,11 +15,24 @@ export type PrivateParent = { private: true }
 export const isPrivateParent = (v: unknown): v is PrivateParent =>
   Boolean(v) && typeof v === 'object' && !('id' in (v as object)) && (v as { private?: unknown }).private === true
 
-/** Per request: which individuals its user may read. */
-const READABLE = 'onepedigreeReadable'
+/**
+ * Per request: which individuals its user may read, and which of them exist. These and the other per-request records
+ * below sit under private keys on the request's context, so nothing a caller passes in `context` can stand in for them.
+ */
+const READABLE = Symbol('onepedigree.readable')
+const READABLE_EXISTING = Symbol('onepedigree.readableExisting')
 const SELECTOR_ROLES = { mother: 'mother', father: 'father' } as const
 /** Per request and record: stored parents the editor can't read, kept by `keepHiddenParents`. */
-const KEPT = 'onepedigreeKeptParents'
+const KEPT = Symbol('onepedigree.keptParents')
+/** Per request and record: a stored cohort the editor can't read, kept by `keepHiddenCohort`. */
+export const KEPT_COHORT = Symbol('onepedigree.keptCohort')
+
+/** A per-request record under a private key, created on first use. */
+const own = <T>(req: PayloadRequest | undefined, key: symbol, make: () => T): T => {
+  const c = req?.context as unknown as Record<symbol, unknown> | undefined
+  if (!c) return make()
+  return ((c[key] as T | undefined) ??= make()) as T
+}
 
 /**
  * Wraps a parent field's validation. A stored parent that `keepHiddenParents` kept on this record is valid as it is:
@@ -28,9 +41,9 @@ const KEPT = 'onepedigreeKeptParents'
  * field's own validation, or Payload's relationship validation.
  */
 export const keptParentValidate =
-  (original: ((value: unknown, options: unknown) => unknown) | undefined) =>
+  (original: ((value: unknown, options: unknown) => unknown) | undefined, key: symbol = KEPT) =>
   (value: unknown, options: { id?: string | number; req?: PayloadRequest; [k: string]: unknown }) => {
-    const kept = options?.id != null ? (options.req?.context[KEPT] as Map<string, Set<string>> | undefined)?.get(String(options.id)) : undefined
+    const kept = options?.id != null ? ((options.req?.context as unknown as Record<symbol, unknown> | undefined)?.[key] as Map<string, Set<string>> | undefined)?.get(String(options.id)) : undefined
     const id = idOf(value)
     if (kept && id && kept.has(id)) return true
     return (original ?? (validations.relationship as (value: unknown, options: unknown) => unknown))(value, options)
@@ -38,6 +51,14 @@ export const keptParentValidate =
 
 /** Per request: how many of the plugin's own reads are running that need stored IDs (they redact for themselves). */
 const RAW = 'onepedigreeRawParents'
+/** The marker's value. Only the plugin makes one, so a value a caller puts in `context` under that name does nothing. */
+class RawDepth {
+  constructor(readonly n: number) {}
+}
+const rawDepth = (req: PayloadRequest): number => {
+  const v = (req.context as Record<string, unknown>)[RAW]
+  return v instanceof RawDepth ? v.n : 0
+}
 
 /**
  * Runs `read` with stored parent IDs left in place, for the plugin's own reads through access control: the pedigree
@@ -47,16 +68,20 @@ const RAW = 'onepedigreeRawParents'
  * so nested reads keep it. Never return these documents to a reader as they are.
  */
 export async function withStoredParents<T>(req: PayloadRequest, read: (req: PayloadRequest) => Promise<T>): Promise<T> {
-  return read(childReq(req, { [RAW]: ((req.context[RAW] as number | undefined) ?? 0) + 1 }))
+  return read(childReq(req, { [RAW]: new RawDepth(rawDepth(req) + 1) }))
 }
 
-/** The IDs among `ids` that the request's user may read. Cached on the request. */
-export async function readableIds(req: PayloadRequest, opts: ResolvedOptions, ids: readonly string[]): Promise<Set<string>> {
-  const cache = ((req.context[READABLE] as Map<string, boolean> | undefined) ??= new Map<string, boolean>())
+/**
+ * The IDs among `ids` that the request's user may read. Without `exists`, a requester whose access to the individuals
+ * is exactly `true` gets every ID back: nothing is hidden from them (reads). With `exists`, each must also be found, so
+ * a hidden ID and a made-up one get the same answer for everyone (writes). Cached on the request.
+ */
+export async function readableIds(req: PayloadRequest, opts: ResolvedOptions, ids: readonly string[], { exists = false }: { exists?: boolean } = {}): Promise<Set<string>> {
+  const cache = own(req, exists ? READABLE_EXISTING : READABLE, () => new Map<string, boolean>())
   const unknown = [...new Set(ids)].filter((id) => !cache.has(id))
   if (unknown.length) {
     const read = req.payload.collections[opts.collection as CollectionSlug]?.config.access.read
-    const all = read ? (await read({ req } as never)) === true : Boolean(req.user)
+    const all = !exists && (read ? (await read({ req } as never)) === true : Boolean(req.user))
     let found = new Set(unknown)
     if (!all) {
       const { docs } = await req.payload.find({
@@ -77,6 +102,44 @@ export async function readableIds(req: PayloadRequest, opts: ResolvedOptions, id
   return new Set(ids.filter((id) => cache.get(id)))
 }
 
+/** Per request: which cohorts its user may read, each confirmed to exist. */
+const READABLE_COHORTS = Symbol('onepedigree.readableCohorts')
+
+/**
+ * The IDs among `ids` that are cohorts the request's user may read. With `exists`, each must also exist, so a hidden
+ * cohort and a made-up ID get the same answer (writes). Without it, a requester whose cohort access is exactly `true`
+ * gets every ID back: nothing is hidden from them, so a stored ID shows as stored (reads). An access check or an ID
+ * that errors counts as unreadable. Confirmed answers are cached on the request.
+ */
+export async function readableCohortIds(req: PayloadRequest, opts: ResolvedOptions, ids: readonly string[], { exists = false }: { exists?: boolean } = {}): Promise<Set<string>> {
+  if (!opts.cohorts || !ids.length) return new Set()
+  const slug = opts.cohorts.collection as CollectionSlug
+  if (!exists) {
+    const read = req.payload.collections[slug]?.config.access.read
+    const all = await Promise.resolve()
+      .then(async () => (read ? (await read({ req } as never)) === true : Boolean(req.user)))
+      .catch(() => false)
+    if (all) return new Set(ids)
+  }
+  const cache = own(req, READABLE_COHORTS, () => new Map<string, boolean>())
+  const unknown = [...new Set(ids)].filter((id) => !cache.has(id))
+  if (unknown.length) {
+    let found = new Set<string>()
+    try {
+      const { docs } = await req.payload.find({ collection: slug, where: { id: { in: unknown } } as Where, depth: 0, pagination: false, select: {} as never, overrideAccess: false, req })
+      found = new Set((docs as unknown as { id: unknown }[]).map((d) => String(d.id)))
+    } catch {
+      // Unreadable, and not cached: the next check asks again.
+      return new Set(ids.filter((id) => cache.get(id)))
+    }
+    for (const id of unknown) cache.set(id, found.has(id))
+  }
+  return new Set(ids.filter((id) => cache.get(id)))
+}
+
+/** The stored cohort reference on an individual, where the mapping keeps it (null when cohorts are off). */
+const cohortPath = (opts: ResolvedOptions): string | null => (opts.cohorts && opts.fields.parentage.cohort) || null
+
 const setAt = (doc: Record<string, unknown>, path: string, value: unknown) => {
   const keys = path.split('.')
   let o: Record<string, unknown> = doc
@@ -88,52 +151,59 @@ const setAt = (doc: Record<string, unknown>, path: string, value: unknown) => {
   else o[keys.at(-1)!] = value
 }
 
-/** Every stored parent ID of a document, wherever the mapping keeps it (role fields, rows, pickers). */
-function storedIds(doc: unknown, opts: ResolvedOptions): string[] {
+/** Where an individual holds parents: role fields, or the rows' individual (`row`) and the pickers. */
+const parentSlotPaths = (opts: ResolvedOptions): { path: string; row: boolean }[] => {
   const m = opts.fields.parentage
-  if (m.kind === 'role-fields') return Object.values(m.roles).flatMap((p) => idOf(getAt(doc, p)) ?? [])
-  const rows = getAt(doc, `${m.path}.parents`)
-  const fromRows = Array.isArray(rows) ? rows.flatMap((r) => idOf((r as Record<string, unknown>)?.[m.individualField]) ?? []) : []
-  const fromPickers = Object.keys(SELECTOR_ROLES).flatMap((k) => idOf(getAt(doc, `${m.path}.${k}`)) ?? [])
-  return [...fromRows, ...fromPickers]
+  if (m.kind === 'role-fields') return Object.values(m.roles).map((path) => ({ path, row: false }))
+  return [{ path: `${m.path}.parents.${m.individualField}`, row: true }, ...Object.keys(SELECTOR_ROLES).map((k) => ({ path: `${m.path}.${k}`, row: false }))]
+}
+
+/** Every stored parent ID of a document, wherever the mapping keeps it (role fields, rows, pickers), in every shape and locale. */
+function storedIds(doc: unknown, opts: ResolvedOptions, codes: readonly string[] = []): string[] {
+  return parentSlotPaths(opts).flatMap(({ path }) => slotsAt(doc, path, codes).slots.flatMap((s) => idsIn(s.value).ids))
+}
+
+/** True when the slot's value names an ID outside `ok`, or can't be read through. */
+const namesHidden = (s: Slot, ok: Set<string>): boolean => {
+  const { ids, undecided } = idsIn(s.value)
+  return Boolean(s.undecided) || undecided || ids.some((id) => !ok.has(id))
 }
 
 /**
  * Plain reads (spec §42.4): a parent the reader may not read comes back as `{ private: true }`, or is left out with
- * `hiddenRecords: 'omit'`, at every depth. Trusted Local API reads (access control overridden) are unchanged.
+ * `hiddenRecords: 'omit'`, at every depth, in every value shape and in each locale of a `locale: 'all'` read. Trusted
+ * Local API reads (access control overridden) are unchanged.
  */
 export const parentageAfterRead =
   (opts: ResolvedOptions): CollectionAfterReadHook =>
   async ({ doc, req, overrideAccess }) => {
-    if (overrideAccess === true || ((req.context[RAW] as number | undefined) ?? 0) > 0 || !doc || typeof doc !== 'object') return doc
-    const ids = storedIds(doc, opts)
-    if (!ids.length) return doc
-    const ok = await readableIds(req, opts, ids)
-    const hidden = new Set(ids.filter((id) => !ok.has(id)))
-    if (!hidden.size) return doc
-    const isHidden = (v: unknown) => {
-      const id = idOf(v)
-      return id !== null && hidden.has(id)
-    }
+    if (overrideAccess === true || rawDepth(req) > 0 || !doc || typeof doc !== 'object') return doc
     // GraphQL resolves relationship values itself and needs an ID or nothing; there, a hidden parent is null.
-    const placeholder = opts.hiddenRecords === 'placeholder' && req.payloadAPI !== 'GraphQL'
-    const m = opts.fields.parentage
-    if (m.kind === 'role-fields') {
-      for (const path of Object.values(m.roles)) if (isHidden(getAt(doc, path))) setAt(doc, path, placeholder ? { private: true } : null)
-      return doc
+    const graphQL = req.payloadAPI === 'GraphQL'
+    const placeholder = opts.hiddenRecords === 'placeholder' && !graphQL
+    const codes = localeCodes(req.payload)
+    // A cohort the reader can't read: no ID, like a hidden parent.
+    const cPath = cohortPath(opts)
+    if (cPath) {
+      const { slots } = slotsAt(doc, cPath, codes)
+      const ids = slots.flatMap((s) => idsIn(s.value).ids)
+      const ok = ids.length ? await readableCohortIds(req, opts, ids) : new Set<string>()
+      for (const s of slots) if (namesHidden(s, ok)) s.set(placeholder ? { private: true } : null)
     }
-    const rows = getAt(doc, `${m.path}.parents`)
-    if (Array.isArray(rows))
-      setAt(
-        doc,
-        `${m.path}.parents`,
-        rows.flatMap((r: Record<string, unknown>) => {
-          if (!isHidden(r?.[m.individualField])) return [r]
-          return placeholder ? [{ ...r, [m.individualField]: { private: true } }] : req.payloadAPI === 'GraphQL' ? [{ ...r, [m.individualField]: null }] : []
-        }),
-      )
-    for (const k of Object.keys(SELECTOR_ROLES))
-      if (isHidden(getAt(doc, `${m.path}.${k}`))) setAt(doc, `${m.path}.${k}`, placeholder ? { private: true } : null)
+    const found = parentSlotPaths(opts).map((p) => ({ ...p, ...slotsAt(doc, p.path, codes) }))
+    const ids = found.flatMap((f) => f.slots.flatMap((s) => idsIn(s.value).ids))
+    const undecided = found.some((f) => f.slots.some((s) => s.undecided || idsIn(s.value).undecided))
+    if (!ids.length && !undecided) return doc
+    const ok = ids.length ? await readableIds(req, opts, ids) : new Set<string>()
+    for (const f of found) {
+      for (const s of f.slots) {
+        if (!namesHidden(s, ok)) continue
+        if (placeholder) s.set({ private: true })
+        else if (f.row && s.drop && !graphQL) s.drop()
+        else s.set(null)
+      }
+      f.done()
+    }
     return doc
   }
 
@@ -144,34 +214,85 @@ const refuse = (opts: ResolvedOptions, path: string): never => {
   })
 }
 
+/** True when a locale map lies anywhere on `path` in `doc` (a `locale: 'all'` write of a localized field or group). */
+const localizedOnPath = (doc: unknown, path: string, codes: readonly string[]): boolean => {
+  let o: unknown = doc
+  for (const k of path.split('.')) {
+    if (isLocaleMap(o, codes)) return true
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return false
+    o = (o as Record<string, unknown>)[k]
+  }
+  return isLocaleMap(o, codes)
+}
+
+/**
+ * Keeps hidden stored values at one path that isn't an array row (a role field, the cohort, a birthing parent). A
+ * placeholder, an empty value, the same ID or (per locale) a missing value means "unchanged"; anything else is refused.
+ * Handles the plain value and, for a `locale: 'all'` write, each locale.
+ */
+function keepAt(d: Record<string, unknown>, original: unknown, path: string, codes: readonly string[], hidden: (id: string) => boolean, onRefuse: () => never): void {
+  const before = getAt(original, path)
+  const next = getAt(d, path)
+  if (next === undefined) return
+  const unchanged = (n: unknown, b: string) => n === null || n === '' || isPrivateParent(n) || idOf(n) === b
+  if (!isLocaleMap(before, codes) && !isLocaleMap(next, codes)) {
+    const b = idOf(before)
+    if (!b || !hidden(b)) return
+    if (unchanged(next, b)) setAt(d, path, b)
+    else onRefuse()
+    return
+  }
+  const stored = isLocaleMap(before, codes) ? before : null
+  if (!stored) {
+    // A plain stored value with a locale map sent: only a value that hides nothing can be matched up.
+    const b = idOf(before)
+    if (b && hidden(b)) onRefuse()
+    return
+  }
+  const sent = isLocaleMap(next, codes) ? next : null
+  for (const [loc, value] of Object.entries(stored)) {
+    const b = idOf(value)
+    if (!b || !hidden(b)) continue
+    if (!sent) {
+      if (unchanged(next, b)) setAt(d, path, { ...stored })
+      else onRefuse()
+      return
+    }
+    if (sent[loc] === undefined || unchanged(sent[loc], b)) sent[loc] = b
+    else onRefuse()
+  }
+}
+
 /**
  * The write side of the redaction: on an update with access control, parents the editor may not read are kept as
  * stored. A placeholder, an empty value or a missing row means "unchanged", so saving a form that showed a private
- * parent never erases it; replacing one with another parent is refused. Runs before field validation.
+ * parent never erases it; replacing one with another parent is refused. Runs before field validation. With
+ * `locale: 'all'`, role fields are kept per locale; parent rows in a localized group or array can't be matched up per
+ * locale, so such a write is refused while a hidden parent is stored.
  */
 export const keepHiddenParents =
   (opts: ResolvedOptions, trustedKey: string, skipKey: string): CollectionBeforeValidateHook =>
   async ({ data, originalDoc, req, operation, context }) => {
-    if (operation !== 'update' || !data || !originalDoc || context[skipKey] || context[trustedKey] === true) return data
-    const stored = storedIds(originalDoc, opts)
+    if (operation !== 'update' || !data || !originalDoc || context[skipKey] || context[trustedKey] === TRUSTED_ON) return data
+    const codes = localeCodes(req.payload)
+    const stored = storedIds(originalDoc, opts, codes)
     if (!stored.length) return data
     const ok = await readableIds(req, opts, stored)
     const hidden = new Set(stored.filter((id) => !ok.has(id)))
     if (!hidden.size) return data
     // For `keptParentValidate`: these stored parents stay on this record, so field validation lets them through.
-    const kept = ((req.context[KEPT] as Map<string, Set<string>> | undefined) ??= new Map<string, Set<string>>())
-    kept.set(String(originalDoc.id), hidden)
+    own(req, KEPT, () => new Map<string, Set<string>>()).set(String(originalDoc.id), hidden)
     const d = data as Record<string, unknown>
     const m = opts.fields.parentage
 
     if (m.kind === 'role-fields') {
-      for (const path of Object.values(m.roles)) {
-        const before = idOf(getAt(originalDoc, path))
-        const next = getAt(d, path)
-        if (!before || !hidden.has(before) || next === undefined) continue
-        if (next === null || isPrivateParent(next) || idOf(next) === before) setAt(d, path, before)
-        else refuse(opts, path)
-      }
+      for (const path of Object.values(m.roles)) keepAt(d, originalDoc, path, codes, (id) => hidden.has(id), () => refuse(opts, path))
+      return d
+    }
+
+    const rowsPath = `${m.path}.parents`
+    if (localizedOnPath(d, rowsPath, codes) || localizedOnPath(originalDoc, rowsPath, codes)) {
+      if (getAt(d, m.path) !== undefined) refuse(opts, rowsPath)
       return d
     }
 
@@ -179,7 +300,7 @@ export const keepHiddenParents =
       const path = `${m.path}.${k}`
       const next = getAt(d, path)
       if (next === undefined) continue
-      const rows = (getAt(originalDoc, `${m.path}.parents`) ?? []) as Record<string, unknown>[]
+      const rows = (getAt(originalDoc, rowsPath) ?? []) as Record<string, unknown>[]
       // The picker shows the biological row with its role (see `createRoleSelectorField`).
       const before = idOf(rows.find((r) => r?.[m.roleField] === SELECTOR_ROLES[k] && isBiologicalKind(r?.[m.kindField] as string | null | undefined))?.[m.individualField])
       if (!before || !hidden.has(before)) continue
@@ -188,9 +309,9 @@ export const keepHiddenParents =
       else refuse(opts, path)
     }
 
-    const incoming = getAt(d, `${m.path}.parents`)
+    const incoming = getAt(d, rowsPath)
     if (!Array.isArray(incoming)) return d
-    const originals = ((getAt(originalDoc, `${m.path}.parents`) ?? []) as Record<string, unknown>[]).filter((r) => hidden.has(idOf(r?.[m.individualField]) ?? ''))
+    const originals = ((getAt(originalDoc, rowsPath) ?? []) as Record<string, unknown>[]).filter((r) => hidden.has(idOf(r?.[m.individualField]) ?? ''))
     const used = new Set<Record<string, unknown>>()
     const restore = (row: Record<string, unknown>) => {
       const match = originals.find((o) => !used.has(o) && row?.id != null && o.id === row.id) ?? originals.find((o) => !used.has(o))
@@ -215,52 +336,183 @@ export const keepHiddenParents =
     }
     // Private rows the editor didn't send (left out, or omitted from what they read) stay.
     for (const o of originals) if (!used.has(o)) rows.push({ ...o, [m.individualField]: idOf(o[m.individualField]) })
-    setAt(d, `${m.path}.parents`, rows)
+    setAt(d, rowsPath, rows)
     return d
   }
 
 /**
+ * The write side of the cohort redaction: on an update with access control, a stored cohort the editor can't read is
+ * kept, per locale with `locale: 'all'`. A placeholder, an empty value or the same ID means "unchanged"; another
+ * cohort is refused. Runs before field validation. A new or changed cohort is checked in `checkWrittenReferences`.
+ */
+export const keepHiddenCohort =
+  (opts: ResolvedOptions, trustedKey: string, skipKey: string): CollectionBeforeValidateHook =>
+  async ({ data, originalDoc, req, operation, context }) => {
+    const path = cohortPath(opts)
+    if (!path || operation !== 'update' || !data || !originalDoc || context[skipKey] || context[trustedKey] === TRUSTED_ON) return data
+    const codes = localeCodes(req.payload)
+    const stored = slotsAt(originalDoc, path, codes).slots.flatMap((s) => idsIn(s.value).ids)
+    if (!stored.length) return data
+    const ok = await readableCohortIds(req, opts, stored)
+    const hidden = new Set(stored.filter((id) => !ok.has(id)))
+    if (!hidden.size) return data
+    // For `keptParentValidate`: this stored cohort stays on this record, so field validation lets it through.
+    own(req, KEPT_COHORT, () => new Map<string, Set<string>>()).set(String(originalDoc.id), hidden)
+    keepAt(data as Record<string, unknown>, originalDoc, path, codes, (id) => hidden.has(id), () => {
+      throw new ValidationError({ collection: opts.collection, errors: [{ path, message: 'This cohort is private to you, so you can’t change or remove it. Ask someone who can see it.' }] })
+    })
+    return data
+  }
+
+const PARENT_UNRESOLVED = 'A parent does not exist or you cannot access it.'
+const COHORT_UNRESOLVED = 'A cohort does not exist or you cannot access it.'
+
+/** Stored IDs per place (field path and locale), each with how many times it is stored there. */
+type Pool = Map<string, Map<string, number>>
+const placeOf = (path: string, s: Slot) => `${path}\u0000${s.locale ?? ''}`
+function poolOf(doc: unknown, paths: readonly string[], codes: readonly string[]): Pool {
+  const pool: Pool = new Map()
+  for (const path of paths)
+    for (const s of slotsAt(doc, path, codes).slots) {
+      const place = pool.get(placeOf(path, s)) ?? new Map<string, number>()
+      for (const id of idsIn(s.value).ids) place.set(id, (place.get(id) ?? 0) + 1)
+      pool.set(placeOf(path, s), place)
+    }
+  return pool
+}
+/** Uses up one stored copy of `id` at `place`; false when none is left there. */
+const takeStored = (pool: Pool, place: string, id: string): boolean => {
+  const n = pool.get(place)?.get(id) ?? 0
+  if (n < 1) return false
+  pool.get(place)!.set(id, n - 1)
+  return true
+}
+
+/**
+ * Every new reference on an untrusted create or update (REST, GraphQL, Admin, Local API with access control, bulk,
+ * duplicate, drafts and autosave) must be an ID, a populated document or a placeholder, in each locale, and must name
+ * a record the requester can read that exists. A parent or cohort already stored on this record (updates only) is
+ * kept even when the requester can't read it, but only at the same field path and locale, once for each time it is
+ * stored there. Parent rows count as one place, so rows may be reordered or removed; the mother and father pickers
+ * are places of their own. Any other shape, or a value nested too deep to read, is refused with the same words as a
+ * missing record, so a hidden ID and a made-up one get the same answer. Runs after the keep hooks.
+ */
+export const checkWrittenReferences =
+  (opts: ResolvedOptions, trustedKey: string, skipKey: string): CollectionBeforeValidateHook =>
+  async ({ data, originalDoc, req, operation, context }) => {
+    if ((operation !== 'create' && operation !== 'update') || !data || context[skipKey] || context[trustedKey] === TRUSTED_ON) return data
+    const codes = localeCodes(req.payload)
+    const prior = operation === 'update' && originalDoc ? originalDoc : null
+    const m = opts.fields.parentage
+    const cPath = cohortPath(opts)
+    const errors = new Map<string, string>()
+    const wanted = { parent: new Map<string, string>(), cohort: new Map<string, string>() }
+    const slotPaths = parentSlotPaths(opts)
+    const pool = prior ? poolOf(prior, [...slotPaths.map((p) => p.path), ...(cPath ? [cPath] : [])], codes) : new Map()
+    const scan = (kind: 'parent' | 'cohort', path: string, errorPath: string) => {
+      for (const s of slotsAt(data, path, codes).slots) {
+        const { ids, undecided } = idsIn(s.value)
+        if (s.undecided || undecided || !isPlainReference(s.value)) {
+          errors.set(errorPath, kind === 'parent' ? PARENT_UNRESOLVED : COHORT_UNRESOLVED)
+          continue
+        }
+        for (const id of ids) if (!takeStored(pool, placeOf(path, s), id) && !wanted[kind].has(id)) wanted[kind].set(id, errorPath)
+      }
+    }
+    for (const { path, row } of slotPaths) scan('parent', path, row && m.kind === 'parent-array' ? `${m.path}.parents` : path)
+    if (cPath) scan('cohort', cPath, cPath)
+    if (wanted.parent.size) {
+      // An ID the database can't parse is as unreadable as a made-up one.
+      const ok = await readableIds(req, opts, [...wanted.parent.keys()], { exists: true }).catch(() => new Set<string>())
+      for (const [id, path] of wanted.parent) if (!ok.has(id)) errors.set(path, PARENT_UNRESOLVED)
+    }
+    if (wanted.cohort.size) {
+      const ok = await readableCohortIds(req, opts, [...wanted.cohort.keys()], { exists: true })
+      for (const [id, path] of wanted.cohort) if (!ok.has(id)) errors.set(path, COHORT_UNRESOLVED)
+    }
+    if (errors.size) throw new ValidationError({ collection: opts.collection, errors: [...errors].map(([path, message]) => ({ path, message })) })
+    return data
+  }
+
+/**
+ * Duplicating a record with access control copies only references the requester can read: a parent, parent row,
+ * cohort or birthing parent they can't read is left out of the copy, in every locale. The copy is a new record, so
+ * nothing on the original counts as already stored on it. Trusted duplicates (access control overridden) copy all.
+ */
+export const dropUnreadableOnDuplicate =
+  (opts: ResolvedOptions, kind: 'parent' | 'cohort', trustedKey: string, row?: string): FieldHook =>
+  async ({ value, req }) => {
+    if (!req || (req.context as Record<string, unknown>)[trustedKey] === TRUSTED_ON || value === undefined || value === null) return value
+    const readable = async (ids: string[]) => (kind === 'parent' ? readableIds(req, opts, ids) : readableCohortIds(req, opts, ids))
+    if (row) {
+      if (!Array.isArray(value)) return idsIn(value).ids.length || idsIn(value).undecided ? null : value
+      const ids = value.flatMap((r) => idsIn((r as Record<string, unknown>)?.[row]).ids)
+      const ok = ids.length ? await readable(ids) : new Set<string>()
+      return value.filter((r) => !namesHidden({ value: (r as Record<string, unknown>)?.[row], set: () => {} }, ok))
+    }
+    const { ids, undecided } = idsIn(value)
+    if (undecided) return null
+    if (!ids.length) return value
+    const ok = await readable(ids)
+    return ids.every((id) => ok.has(id)) ? value : null
+  }
+
+/**
  * A cohort's birthing parent the reader may not read comes back as `{ private: true }` (or null with
- * `hiddenRecords: 'omit'` and in GraphQL), like a hidden parent on an individual. Trusted reads are unchanged.
+ * `hiddenRecords: 'omit'` and in GraphQL), like a hidden parent on an individual, in every shape and locale. Trusted
+ * reads are unchanged.
  */
 export const birthParentAfterRead =
   (opts: ResolvedOptions): CollectionAfterReadHook =>
   async ({ doc, req, overrideAccess }) => {
     const field = opts.cohorts?.birthParentField
-    if (!field || overrideAccess === true || ((req.context[RAW] as number | undefined) ?? 0) > 0 || !doc || typeof doc !== 'object') return doc
-    const id = idOf(getAt(doc, field))
-    if (!id || (await readableIds(req, opts, [id])).has(id)) return doc
-    setAt(doc, field, opts.hiddenRecords === 'placeholder' && req.payloadAPI !== 'GraphQL' ? { private: true } : null)
+    if (!field || overrideAccess === true || rawDepth(req) > 0 || !doc || typeof doc !== 'object') return doc
+    const { slots } = slotsAt(doc, field, localeCodes(req.payload))
+    const ids = slots.flatMap((s) => idsIn(s.value).ids)
+    if (!ids.length && !slots.some((s) => s.undecided || idsIn(s.value).undecided)) return doc
+    const ok = ids.length ? await readableIds(req, opts, ids) : new Set<string>()
+    for (const s of slots) if (namesHidden(s, ok)) s.set(opts.hiddenRecords === 'placeholder' && req.payloadAPI !== 'GraphQL' ? { private: true } : null)
     return doc
   }
 
-/** The write side for a cohort: a hidden birthing parent stays as stored; a placeholder or empty value means unchanged. */
+/**
+ * The write side for a cohort: a new or changed birthing parent must be an ID, a populated document or a placeholder,
+ * in each locale, naming an individual the editor can read; a hidden stored one stays as stored, and a placeholder or
+ * empty value means unchanged. Only an update has a stored birthing parent.
+ */
 export const keepHiddenBirthParent =
   (opts: ResolvedOptions, trustedKey: string, skipKey: string): CollectionBeforeValidateHook =>
   async ({ data, originalDoc, req, operation, context }) => {
     const field = opts.cohorts?.birthParentField
-    if (!field || (operation !== 'update' && operation !== 'create') || !data || context[skipKey] || context[trustedKey] === true) return data
-    // A new or changed birthing parent must be one the editor can read; a hidden ID and a made-up one get the same refusal.
-    const incoming = idOf(getAt(data, field))
-    const was = originalDoc ? idOf(getAt(originalDoc, field)) : null
-    if (incoming && incoming !== was && !isPrivateParent(getAt(data, field)) && !(await readableIds(req, opts, [incoming])).has(incoming))
-      throw new ValidationError({ collection: opts.cohorts!.collection, errors: [{ path: field, message: 'A parent does not exist or you cannot access it.' }] })
-    if (!originalDoc) return data
-    const before = idOf(getAt(originalDoc, field))
-    if (!before || (await readableIds(req, opts, [before])).has(before)) return data
-    const d = data as Record<string, unknown>
-    const next = getAt(d, field)
-    if (next === undefined) return d
-    if (next === null || isPrivateParent(next) || idOf(next) === before) setAt(d, field, before)
-    else
-      throw new ValidationError({
-        collection: opts.cohorts!.collection,
-        errors: [{ path: field, message: 'This parent is private to you, so you can’t change or remove it. Ask someone who can see it.' }],
-      })
-    return d
+    if (!field || (operation !== 'update' && operation !== 'create') || !data || context[skipKey] || context[trustedKey] === TRUSTED_ON) return data
+    const codes = localeCodes(req.payload)
+    const prior = operation === 'update' && originalDoc ? originalDoc : null
+    const stored = prior ? slotsAt(prior, field, codes).slots.flatMap((s) => idsIn(s.value).ids) : []
+    const fail = (message: string): never => {
+      throw new ValidationError({ collection: opts.cohorts!.collection, errors: [{ path: field, message }] })
+    }
+    if (prior && stored.length) {
+      const ok = await readableIds(req, opts, stored)
+      const hidden = new Set(stored.filter((id) => !ok.has(id)))
+      if (hidden.size) keepAt(data as Record<string, unknown>, prior, field, codes, (id) => hidden.has(id), () => fail('This parent is private to you, so you can’t change or remove it. Ask someone who can see it.'))
+    }
+    // A new or changed birthing parent must be one the editor can read; a hidden ID and a made-up one get the same
+    // refusal. Only the same locale's stored value counts as stored.
+    const pool = prior ? poolOf(prior, [field], codes) : new Map()
+    const fresh: string[] = []
+    for (const s of slotsAt(data, field, codes).slots) {
+      const { ids, undecided } = idsIn(s.value)
+      if (s.undecided || undecided || !isPlainReference(s.value)) fail(PARENT_UNRESOLVED)
+      for (const id of ids) if (!takeStored(pool, placeOf(field, s), id)) fresh.push(id)
+    }
+    if (fresh.length) {
+      const ok = await readableIds(req, opts, fresh, { exists: true }).catch(() => new Set<string>())
+      if (fresh.some((id) => !ok.has(id))) fail(PARENT_UNRESOLVED)
+    }
+    return data
   }
 
-const REFUSED = 'Parent fields can’t be filtered or sorted.'
+const REFUSED = 'Parent and cohort fields can’t be filtered or sorted this way.'
 export const refused = () => new APIError(REFUSED, 400)
 
 const COMPARE = new Set(['equals', 'in', 'not_equals', 'not_in'])
@@ -282,6 +534,8 @@ export async function readsEveryIndividual(req: PayloadRequest, opts: ResolvedOp
  * Filtering or sorting by a parent field answers "is this hidden record the parent?" for any ID, or orders a hidden
  * parent among known ones. This runs on every collection, because a path can reach a parent field through any
  * relationship (`animal.dam`, `mate.dam`, `animal.clutch.mother`), and on joins, which skip the target's own hooks.
+ * An individual's cohort reference is guarded the same way, with cohort IDs checked against the cohorts the requester
+ * can read.
  * Each key is resolved by Payload's own path resolver, so locale codes, `__`, groups, arrays and blocks mean to the
  * guard what they mean to the database. With access control on, on every read path (find, count, distinct, versions,
  * joins, GraphQL): sorting and paths below a parent field are refused; `equals`, `in`, `not_equals` and `not_in` are
@@ -302,6 +556,7 @@ export const guardParentQueries =
     if (!payload) throw refused()
     const locale = request.locale as string | undefined
     const ids: string[] = []
+    const cohortIds: string[] = []
 
     const resolve = (slug: string, op: string, raw: string) => resolveKey(payload, opts, slug, fieldSetsFor(payload, slug, op), raw, locale)
 
@@ -346,6 +601,8 @@ export const guardParentQueries =
             continue
           }
           if (hit === 'below' || !isObj(v)) throw refused()
+          // An ID is checked as a parent, as a cohort, or as both when the key lands on each in different field sets.
+          const lists = [...new Set(rs.filter((r) => r.hit === 'exact').map((r) => r.kind ?? 'parent'))].map((k) => (k === 'cohort' ? cohortIds : ids))
           for (const [op2, operand] of Object.entries(v)) {
             if (op2 === 'exists') {
               if (opts.hiddenRecords !== 'placeholder') throw refused()
@@ -360,7 +617,7 @@ export const guardParentQueries =
                 if (!empty || opts.hiddenRecords !== 'placeholder') throw refused()
                 continue
               }
-              ids.push(id)
+              for (const list of lists) list.push(id)
             }
           }
         }
@@ -400,9 +657,14 @@ export const guardParentQueries =
       if (e instanceof Unresolved) throw refused()
       throw e
     }
-    if (!ids.length) return args
-    // An ID the database can't parse is as unreadable as a made-up one.
-    const ok = await readableIds(request, opts, ids).catch(() => new Set<string>())
-    if (ids.some((id) => !ok.has(id))) throw refused()
+    if (ids.length) {
+      // An ID the database can't parse is as unreadable as a made-up one.
+      const ok = await readableIds(request, opts, ids).catch(() => new Set<string>())
+      if (ids.some((id) => !ok.has(id))) throw refused()
+    }
+    if (cohortIds.length) {
+      const ok = await readableCohortIds(request, opts, cohortIds)
+      if (cohortIds.some((id) => !ok.has(id))) throw refused()
+    }
     return args
   }

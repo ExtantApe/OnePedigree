@@ -52,6 +52,13 @@ export const guardedPaths = (opts: ResolvedOptions, slug: string): string[] => {
   return m.kind === 'role-fields' ? Object.values(m.roles) : [`${m.path}.parents.${m.individualField}`, `${m.path}.mother`, `${m.path}.father`]
 }
 
+/** What a guarded field holds: a parent, or (on the individuals) the cohort. */
+export type GuardKind = 'parent' | 'cohort'
+
+/** The cohort reference on the individuals, when cohorts are on. Filtering by it is guarded like a parent field. */
+export const guardedCohortPaths = (opts: ResolvedOptions, slug: string): string[] =>
+  slug === opts.collection && opts.cohorts && opts.fields.parentage.cohort ? [opts.fields.parentage.cohort] : []
+
 /** In a standard-fields install the parents are array rows. Everything in a row that can hold a hidden parent says that it exists. */
 export const guardedRowRoots = (opts: ResolvedOptions, slug: string): string[] => {
   const m = opts.fields.parentage
@@ -59,23 +66,25 @@ export const guardedRowRoots = (opts: ResolvedOptions, slug: string): string[] =
 }
 
 /** The field itself and every field inside it, blocks included. */
-function withinField(payload: Payload, f: FlattenedField, out: Set<FlattenedField>): void {
+function withinField(payload: Payload, f: FlattenedField, out: Map<FlattenedField, GuardKind>): void {
   if (out.has(f)) return
-  out.add(f)
+  out.set(f, 'parent')
   for (const c of child(f)) withinField(payload, c, out)
   for (const set of blockFields(f, payload)) for (const c of set) withinField(payload, c, out)
 }
 
-const guardedCache = new WeakMap<object, Map<string, Set<FlattenedField>>>()
-/** The parent field objects inside one field set (a collection's plain fields, or its version fields). */
-function guardedIn(payload: Payload, opts: ResolvedOptions, slug: string, set: FlattenedField[], prefix: string[]): Set<FlattenedField> {
+const guardedCache = new WeakMap<object, Map<string, Map<FlattenedField, GuardKind>>>()
+/** The guarded field objects inside one field set (a collection's plain fields, or its version fields), with what each holds. */
+function guardedIn(payload: Payload, opts: ResolvedOptions, slug: string, set: FlattenedField[], prefix: string[]): Map<FlattenedField, GuardKind> {
   let byKey = guardedCache.get(set)
   if (!byKey) guardedCache.set(set, (byKey = new Map()))
   const key = `${slug}|${prefix.join('.')}`
   let found = byKey.get(key)
   if (!found) {
-    found = new Set()
-    for (const p of guardedPaths(opts, slug)) for (const f of fieldsAt(payload, set, [...prefix, ...p.split('.')])) found.add(f)
+    found = new Map()
+    for (const p of guardedCohortPaths(opts, slug)) for (const f of fieldsAt(payload, set, [...prefix, ...p.split('.')])) found.set(f, 'cohort')
+    // A parent field wins if a mapping ever names one field for both.
+    for (const p of guardedPaths(opts, slug)) for (const f of fieldsAt(payload, set, [...prefix, ...p.split('.')])) found.set(f, 'parent')
     for (const p of guardedRowRoots(opts, slug)) for (const f of fieldsAt(payload, set, [...prefix, ...p.split('.')])) withinField(payload, f, found)
     byKey.set(key, found)
   }
@@ -117,7 +126,8 @@ const normalize = (raw: string): string => (raw === '_id' ? 'id' : raw.replace(/
 
 const strongest = (a: Hit, b: Hit): Hit => (a === 'below' || b === 'below' ? 'below' : a === 'exact' || b === 'exact' ? 'exact' : null)
 
-export type Resolved = { hit: Hit; entries: Entry[]; set: FieldSet }
+/** `kind`: what the field holds, when the key lands exactly on a guarded field. */
+export type Resolved = { hit: Hit; entries: Entry[]; set: FieldSet; kind: GuardKind | null }
 
 /**
  * Resolves `raw` in every field set and classifies it. Returns what was found in each set where the key resolved;
@@ -138,13 +148,17 @@ export function resolveKey(payload: Payload, opts: ResolvedOptions, slug: string
     if (!entries.length || entries.length > MAX_ENTRIES) throw new Unresolved('too many hops')
     if (entries.some((e) => e.invalid || !e.field)) continue
     let hit: Hit = null
+    let kind: GuardKind | null = null
     entries.forEach((e, i) => {
       const first = i === 0
       // After the first entry, Payload searched the related collection's plain fields.
       const guarded = first ? guardedIn(payload, opts, e.collectionSlug ?? slug, e.fields ?? set.fields, set.version ? ['version'] : []) : guardedIn(payload, opts, e.collectionSlug!, e.fields ?? payload.collections[e.collectionSlug as never]?.config.flattenedFields ?? [], [])
-      if (e.field && guarded.has(e.field)) hit = strongest(hit, i === entries.length - 1 ? 'exact' : 'below')
+      if (e.field && guarded.has(e.field)) {
+        hit = strongest(hit, i === entries.length - 1 ? 'exact' : 'below')
+        if (i === entries.length - 1) kind = guarded.get(e.field)!
+      }
     })
-    out.push({ hit, entries, set })
+    out.push({ hit, entries, set, kind })
   }
   if (!out.length) throw new Unresolved(`unresolved key`)
   return out
@@ -169,7 +183,7 @@ export function assertResolverGuards(payload: Payload, opts: ResolvedOptions): v
       throw new Error(`OnePedigree: can't check the query guard on "${slug}": ${(error as Error).message}`)
     }
     for (const set of sets) {
-      for (const path of [...guardedPaths(opts, slug), ...guardedRowRoots(opts, slug)]) {
+      for (const path of [...guardedPaths(opts, slug), ...guardedCohortPaths(opts, slug), ...guardedRowRoots(opts, slug)]) {
         // A path that names no field in this install has nothing to guard.
         if (!fieldsAt(payload, set.fields, [...(set.version ? ['version'] : []), ...path.split('.')]).length) continue
         let hit: Hit = null

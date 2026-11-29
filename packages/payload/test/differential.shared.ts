@@ -108,14 +108,15 @@ export function differentialTests(mode: Mode) {
       const up = await c.call(`/animals?depth=0&where[AND][0][dam][equals]=${c.id.A}`)
       expect(up.status).toBe(200)
       expect(up.body.docs?.map((d) => d.name)).toEqual(['kid2'])
-      for (const j of [`joins[my__kids][where][name][equals]=kid2`, `joins[my__mates][where][clutch.mother][equals]=${c.id.A}`, `joins[grp.sibs][where][dam][equals]=${c.id.A}`, `joins[kids][where][dam][equals]=${c.id.A}`]) {
+      for (const j of [`joins[my__kids][where][name][equals]=kid2`, `joins[grp.sibs][where][dam][equals]=${c.id.A}`, `joins[kids][where][dam][equals]=${c.id.A}`]) {
         const r = await c.call(`/animals?depth=1&limit=50&${j}`)
         expect(r.status, j).toBe(200)
       }
       const clutchJoin = await c.call(`/clutches/${c.id.C2}?depth=1&joins[members][where][dam][equals]=${c.id.A}`)
       expect(clutchJoin.status).toBe(200)
-      const own = await c.call(`/animals/count?where[clutch.mother][equals]=${c.id.A}`)
-      expect(own.body.totalDocs).toBe(2)
+      // A path below the cohort is refused like a path below a parent, even to a readable birthing parent.
+      expect((await c.call(`/animals/count?where[clutch.mother][equals]=${c.id.A}`)).status).toBe(400)
+      expect((await c.call(`/animals?depth=1&limit=50&joins[my__mates][where][clutch.mother][equals]=${c.id.A}`)).status).toBe(400)
       const lh = await c.call(`/weighings/count?where[lgrp.en.herd.dam][equals]=${c.id.A}`)
       expect(lh.status).toBe(200)
       const vs = await c.call(`/weighings/versions?depth=0&where[version.animal.dam][equals]=${c.id.A}`)

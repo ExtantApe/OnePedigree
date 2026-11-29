@@ -20,14 +20,13 @@ import {
 } from 'payload'
 
 import { childrenWhere, getAt, graphSelect, idOf, maternalRoles, readCohort, readMode, readParents, toIndividual } from './mapping.js'
-import { readableIds, withStoredParents } from './privacy.js'
-import { childReq } from './request.js'
+import { readableCohortIds, readableIds, withStoredParents } from './privacy.js'
+import { childReq, isTrusted, TRUSTED, TRUSTED_ON } from './request.js'
 import type { ResolvedOptions } from './types.js'
 
 /** Context flag for the plugin's own writes (detaching references, internal updates). */
 export const SKIP = 'onepedigreeInternal'
-/** Set per operation: whether access control is bypassed (trusted server code), so parent readability is not checked. */
-export const TRUSTED = 'onepedigreeOverrideAccess'
+export { TRUSTED } from './request.js'
 const MAX_DESCENDANTS = 100_000
 
 /** The same words whether or not the line runs through records the editor can't read. */
@@ -54,7 +53,7 @@ export async function checkParentage(
   req: PayloadRequest,
   opts: ResolvedOptions,
   proposal: { id?: string | null; parents: readonly ParentReference[]; reproductiveMode?: ReproductiveModeId | null; cohort?: string | null; doc?: Record<string, unknown> },
-  { trusted = false, stored = [] }: { trusted?: boolean; stored?: readonly string[] } = {},
+  { trusted = false, stored = [], storedCohort = null }: { trusted?: boolean; stored?: readonly string[]; storedCohort?: string | null } = {},
 ): Promise<PedigreeIssue[]> {
   const issues: PedigreeIssue[] = []
   const path = parentsPath(opts)
@@ -114,6 +113,11 @@ export async function checkParentage(
     }
   }
 
+  // A new or changed cohort must be one the editor can read. Same message whether missing or private; a cohort already
+  // stored on this record is kept even when the editor can't read it (see `keepHiddenCohort`).
+  if (proposal.cohort && opts.cohorts && !trusted && proposal.cohort !== storedCohort && !(await readableCohortIds(req, opts, [proposal.cohort], { exists: true })).has(proposal.cohort))
+    issues.push(err('UNRESOLVED_COHORT', 'A cohort does not exist or you cannot access it.', opts.fields.parentage.cohort ?? path, [proposal.cohort]))
+
   // A cohort is one birthing event: the member's recorded mother must be the cohort's birthing parent. For a requester
   // with access control on, only what they can read takes part: an unreadable cohort, birthing parent or mother is
   // skipped, so the answer is the same whether or not a hidden record exists (nothing here is an oracle for IDs).
@@ -169,10 +173,15 @@ export const parentageBeforeChange =
     const parents = readParents(merged, opts)
     const mode = readMode(merged, opts)
     const cohort = readCohort(merged, opts)
-    const before = originalDoc ? readParents(originalDoc, opts) : []
+    // Only an update has stored parents. A duplicate's source document is not this record, so nothing on it counts as kept.
+    const before = operation === 'update' && originalDoc ? readParents(originalDoc, opts) : []
     if (operation === 'update' && same(parents, before) && mode === readMode(originalDoc, opts) && cohort === readCohort(originalDoc, opts)) return data
 
-    const issues = await checkParentage(req, opts, { id, parents, reproductiveMode: mode, cohort, doc: merged }, { trusted: context[TRUSTED] === true, stored: before.map((p) => p.individual) })
+    const issues = await checkParentage(req, opts, { id, parents, reproductiveMode: mode, cohort, doc: merged }, {
+      trusted: isTrusted(context),
+      stored: before.map((p) => p.individual),
+      storedCohort: operation === 'update' && originalDoc ? readCohort(originalDoc, opts) : null,
+    })
     const errors = issues.filter((i) => i.severity === 'error')
     if (errors.length)
       throw new ValidationError({
@@ -205,7 +214,7 @@ export const rememberAccessMode: CollectionBeforeOperationHook = ({ args, operat
   // outer write. This operation gets its own request (same user and transaction), and its hooks read the flag there.
   if (!a.req) return args
   const req = isolateObjectProperty(a.req, ['context'])
-  req.context = { ...a.req.context, [TRUSTED]: a.overrideAccess === true }
+  req.context = { ...a.req.context, [TRUSTED]: a.overrideAccess === true ? TRUSTED_ON : false }
   return { ...args, req }
 }
 
@@ -258,7 +267,7 @@ export const cohortBirthParentBeforeChange =
     if (!next || next === idOf(getAt(originalDoc, field))) return data
     // With access control on, only members the requester can read count, and a hidden mother is already left out of
     // what they read. A conflict among hidden members then cannot show in the answer (same reply with or without one).
-    const trusted = context[TRUSTED] === true
+    const trusted = isTrusted(context)
     const { docs } = await req.payload.find({
       collection: opts.collection as CollectionSlug,
       where: { [opts.fields.parentage.cohort!]: { equals: originalDoc!.id } },

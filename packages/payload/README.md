@@ -72,7 +72,60 @@ as `{ "private": true }` (null in GraphQL, or with `hiddenRecords: 'omit'`) and 
 when they save the cohort. They can't change or remove it, and a cohort can't be saved with a new
 birthing parent the editor can't read.
 
-## Queries on parent fields
+A member's cohort follows the same rules with access control on. A new or different cohort must be
+one the editor can read; one they can't read gets the same message as one that doesn't exist
+(`UNRESOLVED_COHORT`). The cohort already stored on the record is kept on save. A cohort the
+requester can't read comes back from individual reads, version
+reads included, as `{ "private": true }` (null in GraphQL, or with `hiddenRecords: 'omit'`).
+Relatives and pedigree responses show no cohort for that member, and the cohort view treats a
+`cohortId` they can't read as no cohort. When that editor saves the member, the stored cohort is
+kept; they can't change or remove it. If the cohorts collection's read access throws, the cohort
+counts as unreadable. Imports that run with access control on can only link cohorts the importer
+can read. Server code that needs the stored ID should read with trusted access or
+`withStoredParents`.
+
+With `hiddenRecords: 'omit'`, a cohort the editor can't read reads as null, like no cohort at all,
+but it is still stored and kept. Setting a different cohort on that member, or restoring a version
+that would change it, is refused for that editor. Give them read access to the cohort, make the
+change in trusted server code, or use `hiddenRecords: 'placeholder'` so they can see a cohort is
+set.
+
+## Writing parent and cohort references
+
+With access control on, every parent field, parent row, picker, cohort and cohort birthing parent
+in a create or update takes one of these: an ID, a populated document with an `id`, `null`, or the
+`{ "private": true }` placeholder. Any other shape (an array, `{ id: [...] }`, an object without an
+`id`, a value nested more than 16 levels deep) is refused with the same message as a record that
+doesn't exist. Each new reference must name a record the editor can read. This covers every way
+in: create, update, bulk update, duplicate, drafts, autosave, REST, GraphQL and the Admin, and
+with `locale: 'all'` each locale's value is checked on its own. A reference already stored on the
+record is kept at its own field and locale. An editor who can't read it can't move it to another
+field, picker or locale; that gets the same answer as a record that doesn't exist. Parent rows can
+still be reordered or removed.
+
+With localized parent or cohort fields, don't restore versions with `restoreVersion` or the Admin.
+Restore them in trusted code: read the version with `locale: 'all'` and write its values back:
+
+```ts
+const { parent, version } = await payload.findVersionByID({ collection: 'animals', id: versionId, locale: 'all', depth: 0 })
+await payload.update({
+  collection: 'animals',
+  id: parent,
+  data: { dam: version.dam, sire: version.sire, clutch: version.clutch },
+  locale: 'all',
+  overrideAccess: true,
+})
+```
+
+Duplicating a record with access control on copies only the parents, parent rows, cohort and
+birthing parent the requester can read. Trusted duplicates copy everything.
+
+The plugin's request markers live under private keys. Values a caller puts in `context` under the
+plugin's names (`onepedigreeOverrideAccess`, `onepedigreeRawParents` and the cache names) are
+ignored; trusted code passes `overrideAccess: true` or uses `withStoredParents`. Set
+`onepedigreeInternal` only from trusted server code.
+
+## Queries on parent and cohort fields
 
 These rules apply whenever access control is on (REST, GraphQL, the Admin, and the Local API with
 `overrideAccess: false`). Trusted Local API calls are unaffected. They cover every collection in
@@ -80,10 +133,11 @@ the host, including paths that reach a parent field through relationships (`anim
 `animal.clutch.mother`) and joins, on find, count, versions, distinct values, and bulk update and
 delete. A refused query gets a 400.
 
-- Parent fields (including the cohort's birthing parent) can't be sorted by, listed as distinct
-  values or filtered below (`dam.name`).
-- `equals`, `in`, `not_equals` and `not_in` work when the requester can read every ID given. Other
-  operators are refused.
+- Parent fields (including the cohort's birthing parent) and the individuals' cohort field can't
+  be sorted by, listed as distinct values or filtered below (`dam.name`, `clutch.name`,
+  `clutch.mother`).
+- `equals`, `in`, `not_equals` and `not_in` work when the requester can read every ID given (every
+  parent, or every cohort). Other operators are refused, in counts and version queries too.
 - `exists` and empty values work only with `hiddenRecords: 'placeholder'`.
 - In a standard-fields install the same rules cover the `parents` rows array and every field in a
   row, including `role` and `id`.
@@ -129,12 +183,16 @@ On every write (Admin, REST, GraphQL, Local API, imports):
 - self-parents, duplicated parents and **cycles** are rejected with field-addressable errors;
   the cycle check walks the full stored descendant line, and every loop is refused with the same
   message (match on the code, `PARENT_IS_DESCENDANT`);
-- a parent the editor **cannot read** is rejected, with the same message as a missing one;
+- a new parent the editor **cannot read** is rejected, with the same message as a missing one, and so
+  is a new or changed cohort, and so is a reference in any shape other than an ID, a document or
+  the placeholder (see *Writing parent and cohort references*);
 - host `rules` (e.g. taxonomy) run on the proposed record;
-- parentage changes are **serialized**: each updates a graph-revision global in the same
-  transaction, so two concurrent edits that would together form a cycle cannot both commit
-  (requires a MongoDB replica set or another adapter with transactions). The revision also
-  serves as a cache key.
+- parentage changes are **serialized**: each updates an internal graph-revision global in the
+  same transaction, so two concurrent edits that would together form a cycle cannot both commit
+  (requires a MongoDB replica set or another adapter with transactions).
+
+The pedigree endpoint's `revision` is a fingerprint of what that requester received. It changes
+when their view changes and only then, so use it as a cache key and compare it for equality only.
 
 Deleting a recorded parent is refused (`onReferencedIndividualDelete: 'restrict'`, default) or
 removes the references (`'detach'`).
