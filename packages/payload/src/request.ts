@@ -19,5 +19,15 @@ export function childReq(req: PayloadRequest, context: Record<string, unknown> =
   const child = isolateObjectProperty(req, ['context', 'payloadDataLoader'])
   child.context = { ...req.context, ...context }
   ;(child as { payloadDataLoader?: unknown }).payloadDataLoader = undefined
+  OWN_REQUESTS.add(child)
   return child
 }
+
+/**
+ * Requests that belong to one create, update, delete or nested call of their own: every `childReq` and the request
+ * `rememberAccessMode` gives each write. A version restore's marks (see `markRestore`) never apply on these, even
+ * though they share the restore's request underneath.
+ */
+const OWN_REQUESTS = new WeakSet<object>()
+export const markOwnRequest = (req: object): void => void OWN_REQUESTS.add(req)
+export const isOwnRequest = (req: unknown): boolean => Boolean(req && typeof req === 'object' && OWN_REQUESTS.has(req))

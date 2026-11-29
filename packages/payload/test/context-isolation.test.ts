@@ -80,6 +80,27 @@ describe('nested writes run on a child request', () => {
   })
 })
 
+describe('the internal flag', () => {
+  it('switches no check off for a caller with access control on', async () => {
+    const req = await reqFor('owner')
+    await expect(
+      payload.update({ collection: 'animals' as never, id: a.A!, data: parents(['A', 'mother']) as never, req, overrideAccess: false, user: req.user, context: { [SKIP]: true } } as never),
+    ).rejects.toMatchObject({ data: { errors: [{ message: expect.stringMatching(/own parent/) }] } })
+    await create('E', { owner: users.owner!.id })
+    await create('EChild', { owner: users.owner!.id, ...parents(['E', 'mother']) })
+    await payload.delete({ collection: 'animals' as never, id: a.E!, overrideAccess: false, user: users.owner, context: { [SKIP]: true } } as never)
+    const child = (await payload.findByID({ collection: 'animals' as never, id: a.EChild!, depth: 0 })) as { parentage?: { parents?: unknown[] } }
+    expect(child.parentage?.parents ?? []).toHaveLength(0)
+  })
+
+  it('still lets trusted code with the flag skip the parentage checks, as before', async () => {
+    await create('F', { owner: users.owner!.id })
+    await payload.update({ collection: 'animals' as never, id: a.F!, data: parents(['F', 'mother']) as never, overrideAccess: true, context: { [SKIP]: true } } as never)
+    expect(JSON.stringify(((await payload.findByID({ collection: 'animals' as never, id: a.F!, depth: 0 })) as { parentage?: unknown }).parentage)).toContain(a.F)
+    await payload.delete({ collection: 'animals' as never, id: a.F!, overrideAccess: true, context: { [SKIP]: true } } as never)
+  })
+})
+
 describe('withStoredParents', () => {
   const asMember = (req: PayloadRequest) =>
     payload.findByID({ collection: 'animals' as never, id: a.Q!, depth: 0, req, overrideAccess: false, user: req.user } as never)
