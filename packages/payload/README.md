@@ -234,7 +234,7 @@ role fields) in production; the standard fields declare it.
 
 **On its own:** the plugin needs only Payload. It doesn't need OnePhylogeny, OneTaxonomy or any EXTANT APE Payload plugin.
 
-**Needs:** Payload `~3.92.1` and React `>=19` as peer dependencies, with `@payloadcms/ui` `~3.92.1` optional. The tilde means Payload 3.92 releases only, so a site on Payload 3.93 or later can't install this version. No other EXTANT APE plugin is required.
+**Needs:** Payload `~3.92.1 || ~3.93.0 || ~3.94.2` and React `>=19` as peer dependencies, with `@payloadcms/ui` optional on the same Payload range. That covers Payload 3.92 and 3.93, and 3.94.2 or a later 3.94 release. A site on 3.95 or later can't install this version. No other EXTANT APE plugin is required.
 
 **Works with:** no other plugin is wired to it yet.
 
