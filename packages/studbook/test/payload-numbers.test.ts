@@ -29,6 +29,33 @@ const collections: CollectionConfig[] = [
   },
 ]
 
+// A second number collection whose documents take their IDs in the order the writes begin ('n-001', 'n-002', ...),
+// with a gate that can hold one animal's write back after its ID is set. So a test can make the document with the
+// earlier ID land after a later one, the overlap that ID order alone can't settle.
+let nextGatedId = 1
+const gate: { animal?: string; reached?: () => void; open?: Promise<void> } = {}
+collections.push(
+  {
+    slug: 'gated-numbers',
+    access: { read: () => true, create: coordinatorOnly, update: coordinatorOnly, delete: () => false },
+    hooks: {
+      beforeValidate: [({ data, operation }) => (operation === 'create' && data ? { ...data, id: `n-${String(nextGatedId++).padStart(3, '0')}` } : data)],
+      beforeChange: [
+        async ({ data, operation }) => {
+          if (operation === 'create' && gate.animal && data.animal === gate.animal) {
+            gate.animal = undefined
+            gate.reached?.()
+            await gate.open
+          }
+          return data
+        },
+      ],
+    },
+    fields: [{ name: 'id', type: 'text' }, { name: 'studbook', type: 'text', required: true }, { name: 'animal', type: 'text', required: true }, { name: 'number', type: 'text', required: true }, { name: 'oldNumbers', type: 'text', hasMany: true }],
+  },
+  { slug: 'gated-animals', fields: [{ name: 'name', type: 'text' }], endpoints: studbookNumberEndpoints({ source, numbers: { ...numbers, collection: 'gated-numbers' } }) },
+)
+
 let payload: Payload
 let mongo: MongoMemoryReplSet
 const users = {} as Record<Role, TypedUser>
@@ -104,6 +131,31 @@ describe('studbook numbering endpoints (real Payload)', () => {
     const { docs } = await payload.find({ collection: 'studbook-numbers' as never, pagination: false })
     const current = (docs as unknown as { number: string }[]).map((d) => d.number)
     expect(new Set(current).size).toBe(current.length)
+  })
+
+  it('gives different numbers when the earlier document lands after the later one has already answered', async () => {
+    const number = (animal: string) => post('/studbook/:studbook/numbers', users.coordinator, { animal: animals[animal] }, 'gated-animals')
+    expect((await number('a'))!.body).toMatchObject({ studbookNumber: '1' })
+    // g reads the numbers, takes its ID and is held before its write. h then reads the same numbers, writes, checks
+    // and answers. Only then does g's write land, with the earlier ID and the same number.
+    let release!: () => void
+    gate.open = new Promise<void>((resolve) => (release = resolve))
+    const reached = new Promise<void>((resolve) => (gate.reached = resolve))
+    gate.animal = animals.g
+    const held = number('g')
+    await reached
+    const h = await number('h')
+    expect(h).toMatchObject({ status: 201, body: { studbookNumber: '2' } })
+    release()
+    const g = await held
+    expect(g).toMatchObject({ status: 201, body: { studbookNumber: '3' } })
+    const { docs } = await payload.find({ collection: 'gated-numbers' as never, pagination: false, sort: 'id' })
+    expect((docs as unknown as { id: string; animal: string; number: string }[]).map((d) => [d.id, d.animal, d.number])).toEqual([
+      ['n-001', animals.a, '1'],
+      // n-002 was g's first write, which stepped back.
+      ['n-003', animals.h, '2'],
+      ['n-004', animals.g, '3'],
+    ])
   })
 
   it('offers no renumbering when old numbers have nowhere to be kept', () => {

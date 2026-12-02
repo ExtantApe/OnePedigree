@@ -16,8 +16,10 @@ import type { Studbook } from './types.js'
  * Which numbers are taken is read with full access, so a number held by an animal this reader can't see is still
  * never given again. The response names only the animal asked about.
  *
- * Two people numbering at the same moment could pick the same number. After writing, the endpoint checks; the later
- * write (by document ID) steps back and tries the next number, so one number never ends up on two animals.
+ * Two people numbering at the same moment could pick the same number. After writing, the endpoint checks, and it
+ * answers with the number only once no other animal holds it. Of two that see each other, the later document (by ID)
+ * steps back at once and tries the next number. The earlier one waits for that; if the other stays, it had already
+ * answered before this write showed up, so the earlier one steps back instead. One number never ends up on two animals.
  */
 export type StudbookNumbersOptions = {
   collection: string
@@ -49,13 +51,29 @@ async function allNumbers(req: PayloadRequest, n: StudbookNumbersOptions, studbo
 const compareIds = (a: string | number, b: string | number) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b)))
 
 /**
- * True when this document lost a race for its number: another animal held it before (as an old number), or holds it
- * now and was written first.
+ * How long a document that is first by ID waits for a later holder of its number to step back: up to RECHECKS more
+ * looks, RECHECK_MS apart.
+ */
+const RECHECKS = 10
+const RECHECK_MS = 30
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/**
+ * True when this document must give its number up: another animal held it before (as an old number), or holds it now.
+ * Document IDs follow the order the writes began, which isn't always the order they landed, so a holder with a later
+ * ID may have checked before this write showed up and answered with the number already. A later holder that did see
+ * this write steps back within moments. So against an earlier holder this is true at once, and against a later one
+ * only if it is still there after a short wait. False only after a look that found no other holder.
  */
 async function lostRace(req: PayloadRequest, n: StudbookNumbersOptions, studbook: string, mine: Doc, number: string) {
-  const others = (await allNumbers(req, n, studbook)).filter((x) => String(x.doc.id) !== String(mine.id))
-  if (others.some((x) => x.animal.oldNumbers?.includes(number))) return true
-  return others.some((x) => x.animal.studbookNumber === number && compareIds(x.doc.id, mine.id) < 0)
+  for (let look = 0; ; look++) {
+    const others = (await allNumbers(req, n, studbook)).filter((x) => String(x.doc.id) !== String(mine.id))
+    if (others.some((x) => x.animal.oldNumbers?.includes(number))) return true
+    const holders = others.filter((x) => x.animal.studbookNumber === number)
+    if (!holders.length) return false
+    if (look >= RECHECKS || holders.some((x) => compareIds(x.doc.id, mine.id) < 0)) return true
+    await pause(RECHECK_MS)
+  }
 }
 
 type Body = { animal?: unknown; temporary?: unknown; number?: unknown; to?: unknown }

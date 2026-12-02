@@ -298,10 +298,13 @@ cannot read is left out or shown as an anonymous placeholder.
 The same holds for plain collection reads (REST, GraphQL, the Admin, and the Local API with
 `overrideAccess: false`), single or list, at any depth. A parent the reader can't read comes back as
 `{ "private": true }` with `hiddenRecords: 'placeholder'`, or is left out of the record (the key is
-absent) with `'omit'`. GraphQL returns `null` for it. Trusted Local API reads (the default `overrideAccess: true`) are unchanged.
+absent) with `'omit'`. In a `locale: 'all'` read of a localized field with `'omit'`, a hidden locale is
+left out of the locale map, and a value hidden in every locale leaves no key. GraphQL returns `null`
+for it. Trusted Local API reads (the default `overrideAccess: true`) are unchanged.
 When someone saves a record that showed them a private parent, that parent is kept as stored: a
 placeholder, an empty picker or a missing row means "unchanged", and replacing it with another
-parent is refused. The kept parent also passes the parent field's validation, which would
+parent is refused. An update that carries the parentage group as something other than an object
+(an array, a string, a number) is refused with a 400 for every record. The kept parent also passes the parent field's validation, which would
 otherwise look it up with the editor's access whenever the field has `filterOptions` (as the
 multi-tenant plugin adds); other values are validated as usual.
 

@@ -61,7 +61,8 @@ export type Slot = { value: unknown; set: (v: unknown) => void; drop?: () => voi
  * Every place `path` reaches in `doc`, through groups, array rows and locale maps (one entry per row and locale).
  * Locale maps are also opened at the end, so `{ en: id, fr: id }` gives two slots. Each slot's `locale` names the
  * locale keys passed on the way, joined with `/` (empty when none). `done()` applies row drops, replacing each array
- * that lost rows with a new one. A path nested too deep gives an undecided slot.
+ * that lost rows with a new one. A path nested too deep gives an undecided slot. Setting a slot to `undefined` removes
+ * its key (inside an array it becomes null); a locale map left with no keys that way is removed as well.
  */
 export function slotsAt(doc: unknown, path: string, codes: readonly string[]): { slots: Slot[]; done: () => void } {
   const slots: Slot[] = []
@@ -69,7 +70,13 @@ export function slotsAt(doc: unknown, path: string, codes: readonly string[]): {
   const walk = (v: unknown, segs: string[], set: (x: unknown) => void, drop: (() => void) | undefined, depth: number, locale: string): void => {
     if (depth > MAX_VALUE_DEPTH) return void slots.push({ value: v, set, drop, undecided: true, locale })
     if (isLocaleMap(v, codes)) {
-      for (const k of Object.keys(v)) walk(v[k], segs, (x) => (x === undefined ? void delete v[k] : void (v[k] = x)), drop, depth + 1, locale ? `${locale}/${k}` : k)
+      // A value removed from one locale takes its key out of the map. When that empties the map, the map itself is
+      // removed, so a value removed in every locale leaves nothing behind (an empty map would show one was there).
+      const unset = (k: string) => {
+        delete v[k]
+        if (!Object.keys(v).length) set(undefined)
+      }
+      for (const k of Object.keys(v)) walk(v[k], segs, (x) => (x === undefined ? unset(k) : void (v[k] = x)), drop, depth + 1, locale ? `${locale}/${k}` : k)
       return
     }
     if (!segs.length) return void slots.push({ value: v, set, drop, locale })

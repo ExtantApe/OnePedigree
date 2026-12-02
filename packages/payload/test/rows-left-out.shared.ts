@@ -164,11 +164,38 @@ export function rowsLeftOutSuite(hiddenRecords: 'omit' | 'placeholder') {
         expect(await storedRows(id)).toEqual(localized ? { en: [] } : [])
       })
 
-      it('refuses a write when a host hook turns the parentage group into a non-object, with a plain 400', async () => {
-        const id = await kid('Garbage group')
-        expect(await refusal(asViewer(id, (d) => ({ ...d, parentage: 'not a group' }), { locale: 'en' }))).toBe(400)
-        expect(await storedRows(id)).toEqual(expected())
-      })
+      // One answer for a group that isn't an object, whether or not the record stores a parent the requester can't
+      // read, so the answer says nothing about hidden parents.
+      for (const [label, garbage] of [['an array', ['a']], ['a string', 'not a group'], ['a number', 7]] as const)
+        for (const via of ['sent by the requester', 'set by a host hook'] as const)
+          it(`refuses a parentage group that is ${label}, ${via}, the same with and without a hidden parent`, async () => {
+            const hidden = await kid(`Garbage ${label} ${via}`)
+            const open = String((await payload.create({ collection: 'animals' as never, locale: 'en', data: { name: `Open ${label} ${via}`, _status: 'published', parentage: { parents: fr() } } as never } as never)).id)
+            const before = { hidden: await storedRows(hidden), open: await storedRows(open) }
+            const answer = async (id: string) => {
+              try {
+                await payload.update({
+                  collection: 'animals' as never,
+                  id,
+                  locale: 'en',
+                  data: (via === 'sent by the requester' ? { name: 'Renamed', parentage: garbage } : { name: 'Renamed' }) as never,
+                  overrideAccess: false,
+                  user: users.viewer,
+                  context: via === 'set by a host hook' ? { tamper: (d: Data) => ({ ...d, parentage: garbage }) } : {},
+                } as never)
+              } catch (e) {
+                return { status: (e as { status?: number }).status, message: (e as Error).message }
+              }
+              return null
+            }
+            const [h, o] = [await answer(hidden), await answer(open)]
+            expect(h).toEqual({ status: 400, message: 'This write can’t be saved: parentage must be an object. Send it as an object, or leave it out.' })
+            expect(o).toEqual(h)
+            expect(h!.message).not.toMatch(/private|hidden|can’t see|parent[^a]/i)
+            // Nothing changed on either record, the name included.
+            expect({ hidden: await storedRows(hidden), open: await storedRows(open) }).toEqual(before)
+            for (const id of [hidden, open]) expect(((await payload.findByID({ collection: 'animals' as never, id, depth: 0, locale: 'en' } as never)) as unknown as { name: string }).name).not.toBe('Renamed')
+          })
 
       it('lets trusted server code change the rows through a host hook', async () => {
         const id = await kid('Trusted')
