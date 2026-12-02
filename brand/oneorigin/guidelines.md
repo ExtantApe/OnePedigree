@@ -30,7 +30,7 @@ The OneOrigin palette and the six marks (the suite, OneTaxonomy, OneLineage, One
 
 ### Using the marks
 
-These apply wherever a mark appears: READMEs, sites, slides, cards and social images. The app icons follow their own rules below. Added 2026-11-22 (K694).
+These apply wherever a mark appears: READMEs, sites, slides, cards and social images. The app icons follow their own rules below. Added 2026-11-22.
 
 - **The art stays as drawn.** Must use the files in `marks/` unchanged. Don't recolor, redraw, stretch, rotate, crop or outline them, and don't add shadows or effects. Scale only, keeping the square.
 - **Light or dark.** Must use the light version on white and other light backgrounds, and the dark version on dark ones. Choose by the lines: the light version's aubergine `#363051` must reach at least 3:1 against the background, and the dark version's pale `#ece6f2` the same. Both were checked on white and on `#1c1820`.

@@ -6,7 +6,7 @@ This is the canonical brand text. It lives in OnePhylogeny's `docs/oneorigin/`, 
 
 ## Palette
 
-The OneOrigin palette has its own colors, separate from the earlier ones still used by the app icons and the interface below. The teal, cream and aubergine were approved by the owner on 2026-11-12. The five tool colors are option D, which the owner picked on 2026-11-15 when OneFamily made five tools (D206). The values are in `palette` in [tokens.json](tokens.json).
+The OneOrigin palette has its own colors, separate from the earlier ones still used by the app icons and the interface below. The teal, cream and aubergine were approved by the owner on 2026-11-12. The five tool colors are option D, which the owner picked on 2026-11-15 when OneFamily made five tools. The values are in `palette` in [tokens.json](tokens.json).
 
 | | OneTaxonomy | OneLineage | OnePhylogeny | OnePedigree | OneFamily |
 | --- | --- | --- | --- | --- | --- |
