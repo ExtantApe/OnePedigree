@@ -175,7 +175,7 @@ const setAt = (doc: Record<string, unknown>, path: string, value: unknown) => {
       o[k] = {}
     } else if (typeof o[k] !== 'object' || Array.isArray(o[k])) {
       if (value === undefined) return
-      throw new Error(`OnePedigree could not keep the stored value at ${path}.`)
+      throw new APIError(`This write can’t be saved: ${path} must be an object so the parents you can’t see can be kept. Send it as an object, or leave it out.`, 400)
     }
     o = o[k] as Record<string, unknown>
   }
@@ -220,7 +220,7 @@ export const parentageAfterRead =
       const { slots } = slotsAt(doc, cPath, codes)
       const ids = slots.flatMap((s) => idsIn(s.value).ids)
       const ok = ids.length ? await readableCohortIds(req, opts, ids).catch(noCohortsOnFailure) : new Set<string>()
-      for (const s of slots) if (namesHidden(s, ok)) s.set(placeholder ? { private: true } : null)
+      for (const s of slots) if (namesHidden(s, ok)) s.set(placeholder ? { private: true } : graphQL ? null : undefined)
     }
     const found = parentSlotPaths(opts).map((p) => ({ ...p, ...slotsAt(doc, p.path, codes) }))
     const ids = found.flatMap((f) => f.slots.flatMap((s) => idsIn(s.value).ids))
@@ -232,7 +232,7 @@ export const parentageAfterRead =
         if (!namesHidden(s, ok)) continue
         if (placeholder) s.set({ private: true })
         else if (f.row && s.drop && !graphQL) s.drop()
-        else s.set(null)
+        else s.set(graphQL ? null : undefined)
       }
       f.done()
     }

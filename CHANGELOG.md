@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Hidden records in omit mode:** with `hiddenRecords: 'omit'`, a parent or cohort the reader can't read is now left out of the record (the key is absent) instead of read as `null`, so a hidden value looks the same as no value. This covers role fields, the cohort field and the parent pickers, in every locale of a `locale: 'all'` read. GraphQL still returns `null`, and `'placeholder'` mode is unchanged. A host that tested for `=== null` on such a field in omit mode should test for a missing value too.
+- **Birthing parent in every locale:** the check that a cohort's birthing parent matches its members' mother now covers every locale a write carries, not only the request's locale. A `locale: 'all'` write that names a different mother in any locale is refused with the usual message.
+- **Parentage that can't be kept:** when a host hook turns the parentage group into something that isn't an object and hidden parents would be lost, the write is refused with a 400 and a plain message instead of a 500.
+- **Tests:** the rows-left-out suite also runs with a localized parentage group.
+
+Tested: each change with a test that fails on the old code (omit and placeholder modes for the first), the birthing parent in a single-locale and a `locale: 'all'` write, the non-object group in plain, localized-row and localized-group shapes, and the rows-left-out suite on a localized group, with made-up data on a throwaway in-memory MongoDB. Not tested: a full mutant run, the Whitehat checklist, the Admin UI, databases other than MongoDB and GraphQL beyond the existing test.
+
 ## 0.1.0-alpha.27
 
 **This is a security release for `@extantape/payload-plugin-onepedigree`. Hosts that set `onepedigreeInternal` in `context` must now also pass `overrideAccess: true` on that call, and must keep the plugin's `beforeOperation` and `afterOperation` hooks on the individuals and cohorts collections in their order. The new `cohorts.confirmWrite` option is optional; leaving it unset changes nothing. A host that sets it must answer `true` to every call for one write, which can ask once per cohort, and must treat `cohort: null` as no cohort the requester can read.**

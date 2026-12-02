@@ -68,7 +68,7 @@ These checks compare only records the requester can read. Server code with acces
 checked against all records. A save by an editor with limited read access can therefore leave a
 member's mother and the cohort's birthing parent different; if your data must always agree, check
 it in trusted server code, or with `cohorts.confirmWrite` (below). A birthing parent the requester can't read comes back from cohort reads
-as `{ "private": true }` (null in GraphQL, or with `hiddenRecords: 'omit'`) and is kept as stored
+as `{ "private": true }` (null in GraphQL; with `hiddenRecords: 'omit'` it is left out of the record) and is kept as stored
 when they save the cohort. They can't change or remove it, and a cohort can't be saved with a new
 birthing parent the editor can't read.
 
@@ -127,7 +127,7 @@ A member's cohort follows the same rules with access control on. A new or differ
 one the editor can read; one they can't read gets the same message as one that doesn't exist
 (`UNRESOLVED_COHORT`). The cohort already stored on the record is kept on save. A cohort the
 requester can't read comes back from individual reads, version
-reads included, as `{ "private": true }` (null in GraphQL, or with `hiddenRecords: 'omit'`).
+reads included, as `{ "private": true }` (null in GraphQL; with `hiddenRecords: 'omit'` it is left out of the record).
 Relatives and pedigree responses show no cohort for that member, and the cohort view treats a
 `cohortId` they can't read as no cohort. When that editor saves the member, the stored cohort is
 kept; they can't change or remove it. If the cohorts collection's read access throws, the cohort
@@ -135,7 +135,7 @@ counts as unreadable. Imports that run with access control on can only link coho
 can read. Server code that needs the stored ID should read with trusted access or
 `withStoredParents`.
 
-With `hiddenRecords: 'omit'`, a cohort the editor can't read reads as null, like no cohort at all,
+With `hiddenRecords: 'omit'`, a cohort the editor can't read is left out of the record, like no cohort at all,
 but it is still stored and kept. Setting a different cohort on that member, or restoring a version
 that would change it, is refused for that editor. Give them read access to the cohort, make the
 change in trusted server code, or use `hiddenRecords: 'placeholder'` so they can see a cohort is
@@ -297,8 +297,8 @@ cannot read is left out or shown as an anonymous placeholder.
 
 The same holds for plain collection reads (REST, GraphQL, the Admin, and the Local API with
 `overrideAccess: false`), single or list, at any depth. A parent the reader can't read comes back as
-`{ "private": true }` with `hiddenRecords: 'placeholder'`, or is left out with `'omit'`. GraphQL
-returns `null` for it. Trusted Local API reads (the default `overrideAccess: true`) are unchanged.
+`{ "private": true }` with `hiddenRecords: 'placeholder'`, or is left out of the record (the key is
+absent) with `'omit'`. GraphQL returns `null` for it. Trusted Local API reads (the default `overrideAccess: true`) are unchanged.
 When someone saves a record that showed them a private parent, that parent is kept as stored: a
 placeholder, an empty picker or a missing row means "unchanged", and replacing it with another
 parent is refused. The kept parent also passes the parent field's validation, which would

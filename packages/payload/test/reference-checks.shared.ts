@@ -54,6 +54,8 @@ export const referenceChecks = (hiddenRecords: 'omit' | 'placeholder') =>
     const a: Record<string, string> = {}
     const c: Record<string, string> = {}
     const masked = hiddenRecords === 'placeholder' ? { private: true } : null
+    /** What a read shows in place of a hidden reference: the placeholder, or nothing at all in omit mode. */
+    const maskedRead = hiddenRecords === 'placeholder' ? { private: true } : undefined
 
     const animal = async (key: string, data: Record<string, unknown> = {}, locale?: string) => {
       a[key] = String((await payload.create({ collection: 'animals' as never, data: { name: key, ...data } as never, ...(locale ? { locale } : {}) } as never)).id)
@@ -252,9 +254,9 @@ export const referenceChecks = (hiddenRecords: 'omit' | 'placeholder') =>
         expect(await refusal(create({ clutch: c.Closed }, { context }))).toEqual(await refusal(create({ clutch: NOBODY })))
         expect(await refusal(create({ dam: a.Secret }, { context }))).toEqual(await refusal(create({ dam: NOBODY })))
         const doc = (await payload.findByID({ collection: 'animals' as never, id: a['In closed']!, depth: 0, overrideAccess: false, user: users.editor, context } as never)) as unknown as Loc
-        expect(doc.clutch).toEqual(masked)
+        expect(doc.clutch).toEqual(maskedRead)
         const mixed = (await payload.findByID({ collection: 'animals' as never, id: a.Mixed!, depth: 0, overrideAccess: false, user: users.editor, context } as never)) as unknown as Loc
-        expect(mixed.dam).toEqual(masked)
+        expect(mixed.dam).toEqual(maskedRead)
         const dup = (await payload.duplicate({ collection: 'animals' as never, id: a.Mixed!, overrideAccess: false, user: users.editor, context } as never)) as unknown as Loc
         expect(JSON.stringify(await stored(String(dup.id)))).not.toContain(a.Secret!)
       })
@@ -419,8 +421,8 @@ export const referenceChecks = (hiddenRecords: 'omit' | 'placeholder') =>
     describe('reads', () => {
       it('a locale: all read shows no hidden ID in any locale (Local API and REST), and the readable one as stored', async () => {
         const doc = (await payload.findByID({ collection: 'animals' as never, id: a.Mixed!, depth: 0, locale: 'all', overrideAccess: false, user: users.editor } as never)) as unknown as Loc
-        expect(doc.dam).toEqual({ en: masked, fr: a['Public Dam'] })
-        expect(doc.clutch).toEqual({ en: masked, fr: c.Open })
+        expect(doc.dam).toEqual({ en: maskedRead, fr: a['Public Dam'] })
+        expect(doc.clutch).toEqual({ en: maskedRead, fr: c.Open })
         const { status, body } = await rest(`/animals/${a.Mixed}?locale=all&depth=1`, 'editor')
         expect(status).toBe(200)
         expect(JSON.stringify(body)).not.toContain(a.Secret!)
@@ -432,7 +434,7 @@ export const referenceChecks = (hiddenRecords: 'omit' | 'placeholder') =>
       it('REST reads of drafts are answered and redacted', async () => {
         const { status, body } = await rest(`/animals/${a['In closed']}?draft=true`, 'editor')
         expect(status).toBe(200)
-        expect(body.clutch).toEqual(masked)
+        expect(body.clutch).toEqual(maskedRead)
       })
 
       it('REST restore of a version naming a hidden cohort is refused with a validation error, and the record is unchanged', async () => {

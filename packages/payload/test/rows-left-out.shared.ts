@@ -37,8 +37,9 @@ const TAKE_OUT: [string, Tamper][] = [
 ]
 
 export function rowsLeftOutSuite(hiddenRecords: 'omit' | 'placeholder') {
-  for (const localized of [true, false])
-    describe(`parent rows left out of a write (hiddenRecords: ${hiddenRecords}, ${localized ? 'localized' : 'plain'} rows)`, () => {
+  for (const shape of ['rows', 'plain', 'group'] as const)
+    describe(`parent rows left out of a write (hiddenRecords: ${hiddenRecords}, ${shape === 'rows' ? 'localized' : shape === 'group' ? 'localized parentage group' : 'plain'} rows)`, () => {
+      const localized = shape !== 'plain'
       let payload: Payload
       let stop: () => Promise<void>
       const users: Record<string, TypedUser> = {}
@@ -54,11 +55,12 @@ export function rowsLeftOutSuite(hiddenRecords: 'omit' | 'placeholder') {
           {
             name: 'parentage',
             type: 'group',
+            localized: shape === 'group',
             fields: [
               {
                 name: 'parents',
                 type: 'array',
-                localized,
+                localized: shape === 'rows',
                 fields: [
                   { name: 'individual', type: 'relationship', relationTo: 'animals' },
                   { name: 'role', type: 'text' },
@@ -74,8 +76,10 @@ export function rowsLeftOutSuite(hiddenRecords: 'omit' | 'placeholder') {
       const individuals = (rows: unknown) => ((rows ?? []) as Row[]).map((r) => `${r.individual}:${r.role}`)
       /** The stored rows per locale (or as one list for plain rows), read as trusted server code. */
       const storedRows = async (id: string, draft = false) => {
-        const doc = (await payload.findByID({ collection: 'animals' as never, id, depth: 0, locale: 'all', draft } as never)) as unknown as { parentage?: { parents?: unknown } }
-        const p = doc.parentage?.parents
+        const doc = (await payload.findByID({ collection: 'animals' as never, id, depth: 0, locale: 'all', draft } as never)) as unknown as { parentage?: Record<string, unknown> }
+        if (shape === 'group')
+          return Object.fromEntries(Object.entries(doc.parentage ?? {}).map(([l, g]) => [l, individuals((g as { parents?: unknown } | null)?.parents)]))
+        const p = (doc.parentage as { parents?: unknown } | undefined)?.parents
         if (!localized) return individuals(p)
         return Object.fromEntries(Object.entries((p ?? {}) as Record<string, unknown>).map(([l, rows]) => [l, individuals(rows)]))
       }
@@ -114,7 +118,7 @@ export function rowsLeftOutSuite(hiddenRecords: 'omit' | 'placeholder') {
           const r = await refusal(asViewer(id, tamper, { locale: 'all' }))
           // Plain rows are kept as stored. A requester's write to every locale of localized rows is refused even with
           // no host hook; either way, never saved without the stored rows.
-          if (localized) expect(r).toBe(400)
+          if (shape === 'rows') expect(r).toBe(400)
           else expect(r).toBeNull()
           expect(await storedRows(id)).toEqual(expected())
         })
@@ -158,6 +162,12 @@ export function rowsLeftOutSuite(hiddenRecords: 'omit' | 'placeholder') {
         const id = String((await payload.create({ collection: 'animals' as never, locale: 'en', data: { name: 'Open kid', _status: 'published', parentage: { parents: fr() } } as never } as never)).id)
         expect(await refusal(asViewer(id, (d) => ({ ...d, parentage: { parents: [] } }), { locale: 'en' }))).toBeNull()
         expect(await storedRows(id)).toEqual(localized ? { en: [] } : [])
+      })
+
+      it('refuses a write when a host hook turns the parentage group into a non-object, with a plain 400', async () => {
+        const id = await kid('Garbage group')
+        expect(await refusal(asViewer(id, (d) => ({ ...d, parentage: 'not a group' }), { locale: 'en' }))).toBe(400)
+        expect(await storedRows(id)).toEqual(expected())
       })
 
       it('lets trusted server code change the rows through a host hook', async () => {

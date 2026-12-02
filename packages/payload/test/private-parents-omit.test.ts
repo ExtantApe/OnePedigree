@@ -38,7 +38,7 @@ describe('with hiddenRecords: omit', () => {
     const seen = (await p2.findByID({ collection: 'animals' as never, id: child, overrideAccess: false, user: keeper } as never)) as unknown as Doc
     expect(JSON.stringify(seen)).not.toContain(priv)
     expect(seen.parentage?.parents).toEqual([])
-    expect(seen.parentage?.mother).toBeNull()
+    expect(seen.parentage && 'mother' in seen.parentage).toBe(false)
     await p2.update({ collection: 'animals' as never, id: child, data: { name: 'saved', parentage: seen.parentage } as never, user: keeper, overrideAccess: false })
     const after = (await p2.findByID({ collection: 'animals' as never, id: child, depth: 0 })) as unknown as Doc
     expect(after.parentage?.parents?.map((p) => p.individual)).toEqual([priv])

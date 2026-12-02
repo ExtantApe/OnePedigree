@@ -409,8 +409,8 @@ export const cohortBirthParentBeforeChange =
     const merged = update ? { ...originalDoc, ...data } : (data ?? {})
     const codes = localeCodes(req.payload)
     if (refsAt(merged, field, codes) === refsAt(update ? originalDoc : {}, field, codes)) return data
-    // The value in the request's locale, for the member check below. A `locale: 'all'` write has none, and is asked.
-    const next = idOf(getAt(merged, field))
+    // The birthing parent in every locale the write carries (a `locale: 'all'` write has several), for the member check below.
+    const next = [...new Set(slotsAt(merged, field, codes).slots.flatMap((s) => idsIn(s.value).ids))]
     const trusted = isTrusted(context)
     // The host's confirmation, asked on every create with a birthing parent and every update that sets, changes or
     // clears it, with access control on (see `checkParentage`). A hidden stored birthing parent is kept by the time
@@ -422,7 +422,7 @@ export const cohortBirthParentBeforeChange =
         throw new ValidationError({ collection: opts.cohorts!.collection, errors: [{ path: field, message: COHORT_NOT_CONFIRMED }] })
     }
     // A new cohort has no members yet, and clearing the birthing parent can't conflict with one.
-    if (!update || !next) {
+    if (!update || !next.length) {
       await confirm()
       return data
     }
@@ -438,7 +438,7 @@ export const cohortBirthParentBeforeChange =
       req: childReq(req),
     })
     const conflicting = (docs as unknown as Record<string, unknown>[]).filter((d) =>
-      biologicalParents({ parents: readParents(d, opts) }).some((p) => p.role && maternalRoles(opts).includes(p.role) && p.individual !== next),
+      biologicalParents({ parents: readParents(d, opts) }).some((p) => p.role && maternalRoles(opts).includes(p.role) && next.some((id) => p.individual !== id)),
     ).length
     if (conflicting)
       throw new ValidationError({

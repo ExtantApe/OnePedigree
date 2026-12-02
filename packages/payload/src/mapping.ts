@@ -69,13 +69,13 @@ export function slotsAt(doc: unknown, path: string, codes: readonly string[]): {
   const walk = (v: unknown, segs: string[], set: (x: unknown) => void, drop: (() => void) | undefined, depth: number, locale: string): void => {
     if (depth > MAX_VALUE_DEPTH) return void slots.push({ value: v, set, drop, undecided: true, locale })
     if (isLocaleMap(v, codes)) {
-      for (const k of Object.keys(v)) walk(v[k], segs, (x) => void (v[k] = x), drop, depth + 1, locale ? `${locale}/${k}` : k)
+      for (const k of Object.keys(v)) walk(v[k], segs, (x) => (x === undefined ? void delete v[k] : void (v[k] = x)), drop, depth + 1, locale ? `${locale}/${k}` : k)
       return
     }
     if (!segs.length) return void slots.push({ value: v, set, drop, locale })
     if (Array.isArray(v)) {
       const dropped = new Set<number>()
-      v.forEach((el, i) => walk(el, segs, (x) => void (v[i] = x), () => void dropped.add(i), depth + 1, locale))
+      v.forEach((el, i) => walk(el, segs, (x) => void (v[i] = x === undefined ? null : x), () => void dropped.add(i), depth + 1, locale))
       finish.push(() => {
         if (dropped.size) set(v.filter((_, i) => !dropped.has(i)))
       })
