@@ -206,6 +206,17 @@ describe('studbook numbering endpoints (real Payload)', () => {
     expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '81', oldNumbers: ['1', '70', '71', '80'] }])
   })
 
+  it('stores nothing and passes the error on when a host hook throws after the write, with transactions on', async () => {
+    const studbook = 'hook-fails-after'
+    h.failAfterWrite('g')
+    await expect(h.assign('g', {}, gated(studbook))).rejects.toThrow(/made-up host hook/)
+    expect(await h.stored(studbook, 'gated-numbers')).toEqual([])
+    expect((await h.assign('g', {}, gated(studbook))).body).toMatchObject({ studbookNumber: '1' })
+    h.failAfterWrite('g')
+    await expect(h.renumberIt('g', {}, gated(studbook))).rejects.toThrow(/made-up host hook/)
+    expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '1', oldNumbers: [] }])
+  })
+
   it('offers no renumbering when old numbers have nowhere to be kept', () => {
     const paths = (h.payload.collections['plain-animals' as never]!.config.endpoints || []).map((e) => e.path).filter((p) => p.startsWith('/studbook'))
     expect(paths).toEqual(['/studbook/:studbook/numbers'])

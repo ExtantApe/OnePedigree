@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { expectNoNumberTwice, startNumbering } from './numbers-harness.js'
 
 // The same endpoints on a database connection with transactions turned off, where a renumber can't lean on a write
@@ -99,5 +99,31 @@ describe('studbook numbering endpoints with database transactions off (real Payl
     expectNoNumberTwice(docs)
     expect(docs.find((d) => d.animal === h.animals.g)).toMatchObject({ number: '4', oldNumbers: ['1'] })
     expect(docs.find((d) => d.animal === h.animals.h)).toMatchObject({ number: '91', oldNumbers: ['2', '3', '90'] })
+  })
+
+  it('says the number was stored, and moves the animal once, when a host hook throws after the write', async () => {
+    const studbook = 'hook-fails-after'
+    const quiet = vi.spyOn(h.payload.logger, 'error').mockImplementation(() => undefined)
+    // With no transaction to roll back, the write is in the database by the time the hook throws.
+    h.failAfterWrite('g')
+    const first = await h.assign('g', {}, gated(studbook))
+    expect(first).toMatchObject({ status: 201, body: { animal: h.animals.g, studbookNumber: '1', oldNumbers: [] } })
+    expect((first.body.notices as string[]).join(' ')).toMatch(/was stored, but a step that runs after saving failed/)
+    expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '1', oldNumbers: [] }])
+
+    h.failAfterWrite('g')
+    const moved = await h.renumberIt('g', {}, gated(studbook))
+    expect(moved).toMatchObject({ status: 200, body: { animal: h.animals.g, studbookNumber: '2', oldNumbers: ['1'] } })
+    expect((moved.body.notices as string[]).join(' ')).toMatch(/was stored, but a step that runs after saving failed/)
+    expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '2', oldNumbers: ['1'] }])
+
+    h.failAfterWrite('g')
+    const named = await h.renumberIt('g', { to: '40' }, gated(studbook))
+    expect(named).toMatchObject({ status: 200, body: { studbookNumber: '40', oldNumbers: ['1', '2'] } })
+    const docs = await h.stored(studbook, 'gated-numbers')
+    expect(docs).toMatchObject([{ animal: h.animals.g, number: '40', oldNumbers: ['1', '2'] }])
+    expectNoNumberTwice(docs)
+    expect(quiet).toHaveBeenCalledTimes(3)
+    quiet.mockRestore()
   })
 })

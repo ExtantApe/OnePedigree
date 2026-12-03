@@ -29,7 +29,33 @@ endpoints: [studbookEndpoint({
 
 `studbookNumberEndpoints({ source, numbers })` keeps studbook numbers in a collection of yours, one document per studbook and animal. `POST …/studbook/:studbook/numbers { animal, temporary?, number? }` gives a first number. `POST …/numbers/renumber { animal, to? }` moves an animal to a new number and keeps the old one; it's only offered when you name an `oldNumbersField`. Writes use the reader's own access, and numbers held by animals they can't see are never reused.
 
-The number collection needs two unique indexes, which `studbookNumberIndexes(numbers)` builds: add `indexes: [...studbookNumberIndexes(numbers)]` to it. They are what keeps one number off two animals and one animal to one document when requests arrive together, across server processes too. Without them the endpoints answer 500 and write nothing. A request that meets a number someone else just took reads again and takes the next one. Requests for one studbook in one process run one at a time, and so do requests that share a transaction. A number an animal has moved off stays reserved through `oldNumbersField`, which is read before each write and again after it. A renumber reads and writes in one transaction, so two changes to one animal from two processes can't overwrite each other on MongoDB with transactions (a replica set). Without database transactions, or on a SQL adapter at its default isolation, that last case isn't guarded between processes. Only MongoDB is tested.
+**Breaking change in the release after 0.1.0-alpha.27:** numbering now needs the two unique indexes below in the database. Until they are there, both endpoints answer 500 and write nothing.
+
+The number collection needs two unique indexes, which `studbookNumberIndexes(numbers)` declares: add `indexes: [...studbookNumberIndexes(numbers)]` to it. They are what keeps one number off two animals and one animal to one document when requests arrive together. The database enforces them for every server process; two real server processes were not tested, and the tests stand in for the second one with a write made while the endpoint's write is held. A request that meets a number someone else just took reads again and takes the next one. Requests for one studbook in one process run one at a time, and so do requests that share a transaction. A number an animal has moved off stays reserved through `oldNumbersField`, which is read before each write and again after it. A renumber reads and writes in one transaction, so two changes to one animal from two processes can't overwrite each other on MongoDB with transactions (a replica set). Without database transactions, or on a SQL adapter at its default isolation, that last case isn't guarded between processes. Only MongoDB is tested.
+
+Declaring the indexes doesn't build them. The MongoDB adapter builds them at startup only with `ensureIndexes: true`; with it off they are built in the background, and a failed build is silent. So before every write the endpoints ask the database which indexes it has. Unless both are there, unique, on exactly those two fields each and not partial, the answer is 500, nothing is written, and the server log says which index is missing and names up to three stored duplicates for each if that is why. To set it up:
+
+1. Clear duplicates first, because the database can't build a unique index over them. In `mongosh`, with your own collection and field names:
+
+   ```js
+   const twice = (field) => db.getCollection('studbook-numbers').aggregate([
+     { $group: { _id: { studbook: '$studbook', value: '$' + field }, count: { $sum: 1 }, ids: { $push: '$_id' } } },
+     { $match: { count: { $gt: 1 } } },
+   ])
+   twice('number') // one number on two animals
+   twice('animal') // two documents for one animal
+   ```
+
+   Decide which document of each pair is right, and renumber or remove the other.
+2. Start the server with `ensureIndexes: true` on the adapter. Payload then waits for the indexes before it finishes connecting.
+
+If duplicates are still stored at step 2, the server doesn't start: Payload reports that it cannot connect to MongoDB, with MongoDB's own `E11000 duplicate key error` naming the index and the first duplicate value. That message is Payload's and MongoDB's, and this package can't reword it. Go back to step 1.
+
+To get the clearer message at startup with `ensureIndexes` off, call `studbookNumberIndexProblem(payload, numbers)` in `onInit`. It gives `null` when both indexes are there, or the same text the endpoints log, and you can throw it. Just after a start with `ensureIndexes` off, the background build may still be running, so a message in `onInit` can come early, and numbering answers 500 for as long as the build takes. Turning `ensureIndexes` on avoids both.
+
+On a database other than MongoDB the package can't list the indexes itself, so numbering is refused unless you pass `indexesInDatabase` in `numbers`: a function that answers `true` once the database has both. That path is not tested against a real SQL database.
+
+With database transactions off, a hook of yours on the number collection that throws after a write (an `afterChange`, for example) can't undo the write. The endpoint then answers 201 or 200 with the stored number and a `notices` line saying a later step failed, and logs the error. With transactions on, the write is rolled back and the error is passed on.
 
 Payload is an optional peer dependency; the main entry point doesn't use it.
 

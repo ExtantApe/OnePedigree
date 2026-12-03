@@ -1,4 +1,4 @@
-import { commitTransaction, initTransaction, killTransaction, type CollectionSlug, type CompoundIndex, type Endpoint, type PayloadRequest, type Where } from 'payload'
+import { commitTransaction, initTransaction, killTransaction, type CollectionSlug, type CompoundIndex, type Endpoint, type Payload, type PayloadRequest, type Where } from 'payload'
 import { isPermanentNumber, isTemporaryNumber, nextStudbookNumber, renumber, usedNumbers, type NumberedAnimal } from './numbers.js'
 import type { Studbook } from './types.js'
 
@@ -18,9 +18,11 @@ import type { Studbook } from './types.js'
  *
  * What keeps one number off two animals when requests overlap (docs/architecture/decisions.md, 2026-12-02):
  *
- * - The database. The number collection must declare two unique indexes, (studbook, number) and (studbook, animal),
- *   which `studbookNumberIndexes` builds. Without them the endpoints refuse to write. A write that meets a number
- *   someone else just took fails in the database, and the request reads again and takes the next number.
+ * - The database. The number collection must have two unique indexes, (studbook, number) and (studbook, animal),
+ *   which `studbookNumberIndexes` declares. Declaring them is only a request: the database may never have built
+ *   them, so every request asks the database which indexes it has, and refuses to write unless both are there. A
+ *   write that meets a number someone else just took fails in the database, and the request reads again and takes
+ *   the next number.
  * - One at a time in this process. Requests for one studbook wait for each other, so each reads what the one before
  *   wrote. Requests on one shared transaction wait for each other too, which is how several assigns in one
  *   transaction get different numbers.
@@ -36,6 +38,12 @@ export type StudbookNumbersOptions = {
   animalField: string
   numberField: string
   oldNumbersField?: string
+  /**
+   * For databases other than MongoDB, where this package can't list the indexes itself: answer `true` only when the
+   * database has both unique indexes right now. Anything else, or a throw, counts as no. Without it, numbering on
+   * such a database is refused. Never asked on MongoDB.
+   */
+  indexesInDatabase?: (args: { payload: Payload; collection: string }) => boolean | Promise<boolean>
 }
 
 type Doc = Record<string, unknown> & { id: string | number }
@@ -53,10 +61,60 @@ export function studbookNumberIndexes(numbers: Pick<StudbookNumbersOptions, 'stu
   ]
 }
 
-/** True when the number collection declares both unique indexes. */
-function declaresIndexes(req: PayloadRequest, n: StudbookNumbersOptions) {
-  const declared = (req.payload.collections[n.collection as CollectionSlug]?.config.indexes ?? []) as CompoundIndex[]
-  return studbookNumberIndexes(n).every((need) => declared.some((have) => have.unique === true && have.fields.length === need.fields.length && need.fields.every((f) => have.fields.includes(f))))
+type StoredIndex = { key?: Record<string, unknown>; unique?: boolean; partialFilterExpression?: unknown }
+type NativeCollection = { indexes: () => Promise<StoredIndex[]>; aggregate: (pipeline: object[]) => { toArray: () => Promise<{ _id: { studbook: unknown; value: unknown }; count: number }[]> } }
+
+const HOW_TO_BUILD = "Start the server once with the database adapter's ensureIndexes on, or build the two unique indexes by hand."
+
+/**
+ * What is wrong with the number collection's unique indexes in the database itself, as a message for the server log,
+ * or `null` when both are there. The collection config is not what is read: an index can be declared and never
+ * built, because index building is off, or because the stored numbers already hold a duplicate. Anything that can't
+ * be checked counts as missing.
+ *
+ * The endpoints run this before every write. A host can also run it in `onInit` and refuse to start on a message.
+ */
+export async function studbookNumberIndexProblem(payload: Payload, n: StudbookNumbersOptions): Promise<string | null> {
+  const start = `studbookNumberEndpoints: collection "${n.collection}"`
+  const model = (payload.db as unknown as { collections?: Record<string, { collection?: NativeCollection } | undefined> }).collections?.[n.collection]
+  if (payload.db.name !== 'mongoose' || !model?.collection) {
+    let yes: unknown = false
+    try {
+      yes = await n.indexesInDatabase?.({ payload, collection: n.collection })
+    } catch {
+      yes = false
+    }
+    if (yes === true) return null
+    return `${start} can't be checked for its two unique indexes on this database. Give studbookNumberEndpoints an indexesInDatabase function that answers true once the database has both.`
+  }
+  let stored: StoredIndex[]
+  try {
+    stored = await model.collection.indexes()
+  } catch (e) {
+    // MongoDB has no such collection until its first document or index (NamespaceNotFound), so it has no indexes.
+    if ((e as { code?: unknown })?.code !== 26) return `${start} could not be asked for its indexes (${(e as Error)?.message ?? 'unknown error'}).`
+    stored = []
+  }
+  const needed = [
+    { fields: [n.studbookField, n.numberField], what: 'number' },
+    { fields: [n.studbookField, n.animalField], what: 'animal' },
+  ]
+  const missing = needed.filter(({ fields }) => !stored.some((have) => have.unique === true && !have.partialFilterExpression && Object.keys(have.key ?? {}).length === fields.length && fields.every((f) => f in (have.key ?? {}))))
+  if (!missing.length) return null
+  const names = missing.map(({ fields }) => `(${fields.join(', ')})`).join(' and ')
+  const problem = `${start} has no unique index on ${names} in the database, whatever its config declares.`
+  // A stored duplicate is the usual reason the database refused to build an index that was asked for.
+  const found: string[] = []
+  try {
+    for (const { fields, what } of missing) {
+      const twice = await model.collection.aggregate([{ $group: { _id: { studbook: `$${fields[0]}`, value: `$${fields[1]}` }, count: { $sum: 1 } } }, { $match: { count: { $gt: 1 } } }, { $limit: 3 }]).toArray()
+      for (const d of twice) found.push(`studbook "${String(d._id.studbook)}" stores ${what} "${String(d._id.value)}" ${d.count} times`)
+    }
+  } catch {
+    return `${problem} The stored numbers could not be searched for duplicates. ${HOW_TO_BUILD}`
+  }
+  if (found.length) return `${problem} The database can't build ${missing.length > 1 ? 'them' : 'it'} while duplicates are stored: ${found.join('; ')}. Clear the duplicates first (the README shows how to list them all). Then: ${HOW_TO_BUILD}`
+  return `${problem} ${HOW_TO_BUILD}`
 }
 
 async function allNumbers(req: PayloadRequest, n: StudbookNumbersOptions, studbook: string) {
@@ -130,22 +188,29 @@ export function studbookNumberEndpoints(options: {
   }
 
   /**
-   * What every request passes before it writes: the animal is one this reader may see, and the collection declares
-   * its indexes. Work on one studbook then runs one at a time, among the requests on one shared transaction or among
+   * What every request passes before it writes: the animal is one this reader may see, and the database has both
+   * unique indexes. Work on one studbook then runs one at a time, among the requests on one shared transaction or among
    * those that brought none. On a shared transaction the checks wait their turn too, because they read on it.
    */
   const numbering = async (req: PayloadRequest, animal: string, work: (studbook: string, outer: boolean) => Promise<Response>) => {
     const studbook = String(req.routeParams?.studbook ?? '')
     const refusal = async () => {
       if (!(await visibleAnimal(req, studbook, animal))) return problem(404, 'Not found')
-      if (declaresIndexes(req, n)) return null
-      req.payload.logger.error(`studbookNumberEndpoints: collection "${n.collection}" needs the unique indexes from studbookNumberIndexes(). No number was written.`)
+      const wrong = await studbookNumberIndexProblem(req.payload, n)
+      if (!wrong) return null
+      req.payload.logger.error(`${wrong} No number was written.`)
       return problem(500, 'Studbook numbering is not set up: the number collection needs its unique indexes')
     }
     const transaction = await req.transactionID
     const refused = transaction ? null : await refusal()
     if (refused) return refused
     return oneAtATime(`${n.collection}\n${studbook}\n${transaction ? String(transaction) : ''}`, async () => (transaction ? await refusal() : null) ?? work(studbook, Boolean(transaction)))
+  }
+
+  /** A write that is in the database although the call that made it threw, as happens when a host hook fails after it. */
+  const storedAnyway = (req: PayloadRequest, e: unknown) => {
+    req.payload.logger.error({ err: e, msg: `studbookNumberEndpoints: a write to "${n.collection}" was stored, and something that ran after it failed. The answer says the number was stored.` })
+    return 'This number was stored, but a step that runs after saving failed on the server. Check the record before relying on anything that step does.'
   }
 
   /** Looked at after a write: true when another document holds this number, held it before, or is for this animal. */
@@ -169,6 +234,7 @@ export function studbookNumberEndpoints(options: {
           if (wanted !== null && usedNumbers(animals).has(wanted)) return problem(409, `${wanted} has already been used in this studbook, and numbers are never reused`)
           const number = wanted ?? nextStudbookNumber(animals, { temporary: b.temporary === true })
           let created: Doc
+          const notices: string[] = []
           try {
             created = (await req.payload.create({
               collection: n.collection as CollectionSlug,
@@ -184,10 +250,17 @@ export function studbookNumberEndpoints(options: {
             // The database refuses a number or an animal that was taken while this request worked. If a fresh read
             // shows either, go round again: the animal gets its 409, or the request takes the next number.
             const now = await allNumbers(req, n, studbook)
-            if (now.some((x) => x.animal.id === animal) || usedNumbers(now.map((x) => x.animal)).has(number)) continue
-            throw e
+            // Without database transactions a host hook that throws after the write leaves the number stored. Say so
+            // rather than answer that the animal had a number already.
+            const kept = now.find((x) => x.animal.id === animal && x.animal.studbookNumber === number && !x.animal.oldNumbers?.length)
+            if (!kept) {
+              if (now.some((x) => x.animal.id === animal) || usedNumbers(now.map((x) => x.animal)).has(number)) continue
+              throw e
+            }
+            created = kept.doc
+            notices.push(storedAnyway(req, e))
           }
-          if (!(await taken(req, studbook, created.id, animal, number))) return Response.json({ animal, studbookNumber: number, oldNumbers: [] }, { status: 201 })
+          if (!(await taken(req, studbook, created.id, animal, number))) return Response.json({ animal, studbookNumber: number, oldNumbers: [], ...(notices.length ? { notices } : {}) }, { status: 201 })
           // The number was another animal's before, or the animal was numbered meanwhile: give ours back and read again.
           await req.payload.delete({ collection: n.collection as CollectionSlug, id: created.id, overrideAccess: true, req })
         }
@@ -212,7 +285,7 @@ export function studbookNumberEndpoints(options: {
           let before: NumberedAnimal | undefined
           let after: NumberedAnimal | undefined
           let id: string | number
-          let notices: string[]
+          let notices: string[] = []
           try {
             const all = await allNumbers(req, n, studbook)
             const mine = all.find((x) => x.animal.id === animal)
@@ -243,10 +316,18 @@ export function studbookNumberEndpoints(options: {
             // The database refuses a number another animal just took. Go round again if a fresh read shows that, or
             // shows this animal's own document changed since it was read.
             const now = await allNumbers(req, n, studbook)
-            const mine = now.find((x) => x.animal.id === animal)?.animal
-            if (!before || !after || !mine || mine.studbookNumber !== before.studbookNumber || !sameList(mine.oldNumbers, before.oldNumbers)) continue
-            if (usedNumbers(now.map((x) => x.animal)).has(after.studbookNumber)) continue
-            throw e
+            const current = now.find((x) => x.animal.id === animal)
+            const mine = current?.animal
+            // Without database transactions a host hook that throws after the write leaves the move stored. Going
+            // round again would move the animal once more, so say the move was stored.
+            if (current && before && after && mine && mine.studbookNumber === after.studbookNumber && sameList(mine.oldNumbers, after.oldNumbers)) {
+              id = current.doc.id
+              notices = [...notices, storedAnyway(req, e)]
+            } else {
+              if (!before || !after || !mine || mine.studbookNumber !== before.studbookNumber || !sameList(mine.oldNumbers, before.oldNumbers)) continue
+              if (usedNumbers(now.map((x) => x.animal)).has(after.studbookNumber)) continue
+              throw e
+            }
           }
           if (!(await taken(req, studbook, id, animal, after.studbookNumber)))
             return Response.json({ animal, studbookNumber: after.studbookNumber, oldNumbers: after.oldNumbers, notices })

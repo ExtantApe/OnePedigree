@@ -217,4 +217,4 @@ export const studbookEndpoint = (options: StudbookEndpointOptions): Endpoint => 
   },
 })
 
-export { studbookNumberEndpoints, studbookNumberIndexes, type StudbookNumbersOptions } from './payload-numbers.js'
+export { studbookNumberEndpoints, studbookNumberIndexProblem, studbookNumberIndexes, type StudbookNumbersOptions } from './payload-numbers.js'

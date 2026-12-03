@@ -8,6 +8,7 @@ import { studbookNumberEndpoints, studbookNumberIndexes } from '../src/payload.j
 // A real Payload on an in-memory MongoDB, with made-up animals. Only coordinators may write numbers.
 export type Role = 'coordinator' | 'member'
 export type Answer = { status: number; body: Record<string, unknown> }
+let instances = 0
 export type Stored = { id: string; animal: string; number: string; oldNumbers: string[] }
 
 const source = async ({ req }: { studbook: string; req: PayloadRequest }): Promise<Studbook | null> => {
@@ -28,11 +29,16 @@ const numberAccess: CollectionConfig['access'] = { read: () => true, create: coo
  * A gate on the 'gated-numbers' collection. It holds one animal's create or update after the endpoint has read the
  * numbers and before its write reaches the database, so a test can write in between the way another server process
  * would, straight through the Local API. With 'access' it holds an update earlier, in the update access check, which
- * runs before Payload's own read of the document.
+ * runs before Payload's own read of the document. With `failAfter` set to an animal, the next write for that animal
+ * throws in an afterChange hook, the way a host's own hook might after the write has reached the database.
  */
-export type Gate = { animal?: string; operation?: 'create' | 'update' | 'access'; reached?: () => void; open?: Promise<void> }
+export type Gate = { animal?: string; operation?: 'create' | 'update' | 'access'; reached?: () => void; open?: Promise<void>; failAfter?: string }
 
-export async function startNumbering({ transactions }: { transactions: boolean }) {
+/**
+ * `ensureIndexes` and `autoIndex` are the adapter's and mongoose's own switches for building declared indexes. Pass
+ * `mongo` and `database` to start on a database another instance already wrote to; that instance stops the server.
+ */
+export async function startNumbering({ transactions, ensureIndexes = true, autoIndex, mongo: given, database = 'studbook' }: { transactions: boolean; ensureIndexes?: boolean; autoIndex?: boolean; mongo?: MongoMemoryReplSet; database?: string }) {
   const gate: Gate = {}
   const collections: CollectionConfig[] = [
     { slug: 'users', auth: true, fields: [{ name: 'role', type: 'select', options: ['coordinator', 'member'], defaultValue: 'member' }] },
@@ -64,6 +70,15 @@ export async function startNumbering({ transactions }: { transactions: boolean }
             return data
           },
         ],
+        afterChange: [
+          ({ doc }) => {
+            if (gate.failAfter && doc.animal === gate.failAfter) {
+              gate.failAfter = undefined
+              throw new Error('A made-up host hook failed after the write')
+            }
+            return doc
+          },
+        ],
       },
       fields: numberFields,
     },
@@ -75,20 +90,27 @@ export async function startNumbering({ transactions }: { transactions: boolean }
     { slug: 'half-animals', fields: [{ name: 'name', type: 'text' }], endpoints: studbookNumberEndpoints({ source, numbers: { ...numbers, collection: 'half-numbers' } }) },
   ]
 
-  const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } })
+  const mongo = given ?? (await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } }))
   const payload: Payload = await getPayload({
+    key: `numbering-${++instances}`,
     config: await buildConfig({
       collections,
       secret: 'test-secret-not-for-production',
       telemetry: false,
       typescript: { autoGenerate: false },
-      db: mongooseAdapter({ url: mongo.getUri('studbook'), ensureIndexes: true, ...(transactions ? {} : { transactionOptions: false as const }) }),
+      db: mongooseAdapter({ url: mongo.getUri(database), ensureIndexes, ...(autoIndex === undefined ? {} : { connectOptions: { autoIndex } }), ...(transactions ? {} : { transactionOptions: false as const }) }),
     }),
   })
+  // With index building off nothing has made the collections yet, and MongoDB is unreliable at making one inside a
+  // transaction, so make them empty here. This builds no index.
+  if (!ensureIndexes) for (const m of Object.values((payload.db as unknown as { collections: Record<string, { createCollection: () => Promise<unknown> }> }).collections)) await m.createCollection().catch(() => undefined)
   const users = {} as Record<Role, TypedUser>
   const animals: Record<string, string> = {}
-  for (const role of ['coordinator', 'member'] as const) users[role] = (await payload.create({ collection: 'users', data: { email: `${role}@example.com`, password: 'a-long-test-password', role } as never })) as TypedUser
-  for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'secret']) animals[name] = String((await payload.create({ collection: 'animals' as never, data: { name, private: name === 'secret' } as never })).id)
+  const first = async (collection: string, where: Record<string, unknown>) => (await payload.find({ collection: collection as never, where: where as never, limit: 1 })).docs[0] as { id: string } | undefined
+  for (const role of ['coordinator', 'member'] as const)
+    users[role] = ((await first('users', { email: { equals: `${role}@example.com` } })) ?? (await payload.create({ collection: 'users', data: { email: `${role}@example.com`, password: 'a-long-test-password', role } as never }))) as TypedUser
+  for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'secret'])
+    animals[name] = String(((await first('animals', { name: { equals: name } })) ?? (await payload.create({ collection: 'animals' as never, data: { name, private: name === 'secret' } as never }))).id)
 
   type Call = { user?: TypedUser | null; collection?: string; studbook?: string; transactionID?: PayloadRequest['transactionID'] }
   const post = async (path: string, body: Record<string, unknown>, { user = users.coordinator, collection = 'animals', studbook = 'sb1', transactionID }: Call = {}): Promise<Answer | null> => {
@@ -131,11 +153,16 @@ export async function startNumbering({ transactions }: { transactions: boolean }
     return held
   }
 
+  /** Makes the named animal's next write on 'gated-numbers' throw in an afterChange hook. */
+  const failAfterWrite = (animal: string) => {
+    gate.failAfter = animals[animal]
+  }
+
   const stop = async () => {
     await payload.destroy()
-    await mongo.stop()
+    if (!given) await mongo.stop()
   }
-  return { payload, users, animals, post, assign, renumberIt, stored, whileHeld, stop }
+  return { payload, mongo, users, animals, post, assign, renumberIt, stored, whileHeld, failAfterWrite, stop }
 }
 
 /** One document per animal, and no number twice anywhere in the studbook, current or old. */
