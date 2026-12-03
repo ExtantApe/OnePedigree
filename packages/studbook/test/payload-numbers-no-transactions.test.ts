@@ -1,3 +1,4 @@
+import { ValidationError } from 'payload'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { expectNoNumberTwice, startNumbering } from './numbers-harness.js'
 
@@ -171,6 +172,33 @@ describe('studbook numbering endpoints with database transactions off (real Payl
     expect(docs).toMatchObject([{ animal: h.animals.g, number: '40', oldNumbers: ['1', '2'] }])
     expectNoNumberTwice(docs)
     expect(quiet).toHaveBeenCalledTimes(3)
+    quiet.mockRestore()
+  })
+
+  it('answers 201 or 200 with the stored notice, and no 409, when a host hook raises a unique error of its own after the write was stored', async () => {
+    const quiet = vi.spyOn(h.payload.logger, 'error').mockImplementation(() => undefined)
+    const stored = 'This number was stored, but a step that runs after saving failed on the server. Check the record before relying on anything that step does.'
+    // What a host's afterChange hook raises when its own write elsewhere meets a unique index: Payload's validation
+    // error for that other collection, or the database's duplicate-key error on a field that isn't a numbering one.
+    const fromAnotherCollection = () => new ValidationError({ collection: 'host-ledger', errors: [{ message: 'Value must be unique', path: 'studbook' }] })
+    const onAnotherField = () => Object.assign(new Error('E11000 duplicate key error (made-up) index: entry_1'), { code: 11000, keyPattern: { entry: 1 }, keyValue: { entry: 'made-up' } })
+    for (const [name, raised] of [['validation', fromAnotherCollection], ['raw', onAnotherField]] as const) {
+      const studbook = `host-unique-${name}`
+      h.failAfterWrite('g', raised())
+      const first = await h.assign('g', {}, gated(studbook))
+      expect(first.status).toBe(201)
+      expect(first.body).toEqual({ animal: h.animals.g, studbookNumber: '1', oldNumbers: [], notices: [stored] })
+      expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '1', oldNumbers: [] }])
+
+      h.failAfterWrite('g', raised())
+      const moved = await h.renumberIt('g', {}, gated(studbook))
+      expect(moved.status).toBe(200)
+      expect(moved.body).toEqual({ animal: h.animals.g, studbookNumber: '2', oldNumbers: ['1'], notices: ["1 was a permanent number; it is kept as an old number and won't be given again", stored] })
+      const docs = await h.stored(studbook, 'gated-numbers')
+      expect(docs).toMatchObject([{ animal: h.animals.g, number: '2', oldNumbers: ['1'] }])
+      expectNoNumberTwice(docs)
+    }
+    expect(quiet).toHaveBeenCalledTimes(4)
     quiet.mockRestore()
   })
 })

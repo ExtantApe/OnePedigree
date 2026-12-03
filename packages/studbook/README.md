@@ -57,7 +57,11 @@ To get the clearer message at startup with `ensureIndexes` off, call `studbookNu
 
 On a database other than MongoDB the package can't list the indexes itself, so numbering is refused unless you pass `indexesInDatabase` in `numbers`: a function that answers `true` once the database has both. That path is not tested against a real SQL database.
 
-When two server processes number the same animal at the same moment and pick the same number, one write is stored and the database refuses the other as a duplicate. The refused request answers 409 with "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again." A renumber answers the same when its write is refused as a duplicate and the animal already stands at that number. This is tested on MongoDB only.
+When two server processes number the same animal at the same moment and pick the same number, one write is stored and the database refuses the other as a duplicate. The refused request answers 409 with "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again." This is tested on MongoDB only.
+
+A renumber can meet the same overlap: its write is refused because another animal just took the number, and before it reads again another request has moved this animal to that number. What it answers depends on database transactions. **With transactions on**, the refused write starts the renumber again from a fresh read. It finds the animal already moved and moves it once more, so it answers 200 with the next number, and the number the other request gave is kept among the old numbers. **With transactions off**, it answers the 409 above and stores nothing.
+
+Only the number collection's own refusal counts for that 409: Payload's unique-value error for the number collection naming the studbook field, or MongoDB's duplicate-key error naming the number or animal field. A unique error from anywhere else, such as one a hook of yours raises after the write, is handled as the next paragraph says.
 
 With database transactions off, a hook of yours on the number collection that throws after a write (an `afterChange`, for example) can't undo the write. The endpoint then answers 201 or 200 with the stored number and a `notices` line saying a later step failed, and logs the error. With transactions on, the write is rolled back and the error is passed on.
 

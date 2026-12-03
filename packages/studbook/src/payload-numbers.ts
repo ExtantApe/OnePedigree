@@ -155,23 +155,30 @@ function writeConflict(e: unknown) {
 }
 
 /**
- * A write the database refused because a unique index already held its value. Payload's database adapters turn that
- * into a validation error that says the value must be unique, in the request's language. The database's own error
- * codes are read too (MongoDB, Postgres, SQLite), for an adapter that passes them on. A write refused this way was
- * never stored.
+ * A write to the number collection that the database refused because one of its two unique indexes already held the
+ * value. Such a write was never stored. Only two shapes count:
+ *
+ * - Payload's validation error for the number collection itself, with every path it names being the studbook field.
+ *   The MongoDB adapter names the first field of the index that refused, and both indexes start with the studbook
+ *   field as `studbookNumberIndexes` declares them.
+ * - MongoDB's own duplicate-key error (11000), when its key pattern or key value names the number or animal field.
+ *
+ * Anything else is not counted: a unique error from another collection, as a host hook's own write may raise after
+ * the numbering write was stored, or one that names another field. Exported for the tests; it is not part of the
+ * package's entry points.
  */
-function duplicateRefusal(req: PayloadRequest, e: unknown) {
-  type Raised = { name?: unknown; code?: unknown; cause?: unknown; data?: { errors?: { message?: unknown }[] } }
-  const unique = new Set<unknown>(['Value must be unique'])
-  try {
-    unique.add((req.t as unknown as (key: string) => string)('error:valueMustBeUnique'))
-  } catch {
-    // The English wording is still looked for.
-  }
+export function duplicateRefusal(n: Pick<StudbookNumbersOptions, 'collection' | 'studbookField' | 'animalField' | 'numberField'>, e: unknown): boolean {
+  type Raised = { name?: unknown; code?: unknown; cause?: unknown; keyPattern?: unknown; keyValue?: unknown; data?: { collection?: unknown; errors?: unknown } }
+  const names = (v: unknown) => (v && typeof v === 'object' ? Object.keys(v) : [])
   for (let x = e as Raised | undefined, depth = 0; x && typeof x === 'object' && depth < 4; x = x.cause as Raised | undefined, depth++) {
-    if (x.code === 11000 || x.code === '23505' || x.code === 'SQLITE_CONSTRAINT_UNIQUE') return true
-    const errors = x.name === 'ValidationError' ? x.data?.errors : undefined
-    if (errors?.length && errors.every((f) => unique.has(f?.message))) return true
+    if (x.name === 'ValidationError') {
+      const errors = x.data?.errors
+      if (x.data?.collection === n.collection && Array.isArray(errors) && errors.length > 0 && errors.every((f: { path?: unknown } | null) => f?.path === n.studbookField)) return true
+    }
+    if (x.code === 11000) {
+      const named = [...names(x.keyPattern), ...names(x.keyValue)]
+      if (named.includes(n.numberField) || named.includes(n.animalField)) return true
+    }
   }
   return false
 }
@@ -284,7 +291,7 @@ export function studbookNumberEndpoints(options: {
             }
             // The animal has this very number, and the database refused this write as a duplicate: another request
             // stored it, and this one stored nothing. Only a failure after the write means this request's was kept.
-            if (duplicateRefusal(req, e)) return problem(409, NUMBERED_MEANWHILE)
+            if (duplicateRefusal(n, e)) return problem(409, NUMBERED_MEANWHILE)
             created = kept.doc
             notices.push(storedAnyway(req, e))
           }
@@ -350,7 +357,7 @@ export function studbookNumberEndpoints(options: {
             // round again would move the animal once more, so say the move was stored.
             if (current && before && after && mine && mine.studbookNumber === after.studbookNumber && sameList(mine.oldNumbers, after.oldNumbers)) {
               // The database refused this write as a duplicate, so the move now stored is another request's.
-              if (duplicateRefusal(req, e)) return problem(409, NUMBERED_MEANWHILE)
+              if (duplicateRefusal(n, e)) return problem(409, NUMBERED_MEANWHILE)
               id = current.doc.id
               notices = [...notices, storedAnyway(req, e)]
             } else {

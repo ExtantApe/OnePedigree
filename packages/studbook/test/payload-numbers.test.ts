@@ -221,6 +221,44 @@ describe('studbook numbering endpoints (real Payload)', () => {
     quiet.mockRestore()
   })
 
+  it('answers 200 with one more move, and no 409, when its held renumber is refused and another writer makes the same move before its next read', async () => {
+    const studbook = 'same-move-in-between'
+    expect((await h.assign('g', {}, gated(studbook))).body).toMatchObject({ studbookNumber: '1' })
+    const [doc] = await h.stored(studbook, 'gated-numbers')
+    // The same overlap that answers 409 with transactions off. g's renumber reads { 1, [] }, picks 2 and is held before
+    // its write. Another writer stores 2 for h, and the database refuses g's write. The read that follows is held too:
+    // the other writer takes h's document away and moves g to 2 itself. With transactions on, the refused write starts
+    // the renumber again, so that read is the start of a new try: it finds g at { 2, [1] } and moves it once more.
+    const quiet = vi.spyOn(h.payload.logger, 'error').mockImplementation(() => undefined)
+    let read: ReturnType<typeof h.holdNextRead> | undefined
+    let armed!: (other: { id: string }) => void
+    const whenArmed = new Promise<{ id: string }>((resolve) => (armed = resolve))
+    const request = h.whileHeld('g', 'update', () => h.renumberIt('g', {}, gated(studbook)), async () => {
+      const other = await h.payload.create({ collection: 'gated-numbers' as never, data: { studbook, animal: h.animals.h, number: '2' } as never })
+      read = h.holdNextRead()
+      armed(other as unknown as { id: string })
+    })
+    try {
+      const other = await whenArmed
+      await read!.reached
+      await h.payload.delete({ collection: 'gated-numbers' as never, id: other.id, overrideAccess: true })
+      await h.payload.update({ collection: 'gated-numbers' as never, id: doc!.id, data: { number: '2', oldNumbers: ['1'] } as never, overrideAccess: true })
+    } finally {
+      read?.release()
+    }
+    const g = await request
+    expect(g.status).toBe(200)
+    expect(g.body).toMatchObject({ animal: h.animals.g, studbookNumber: '3', oldNumbers: ['1', '2'] })
+    expect(g.body.error).toBeUndefined()
+    expect(JSON.stringify(g.body)).not.toMatch(/Another request numbered this animal/)
+    const docs = await h.stored(studbook, 'gated-numbers')
+    expect(docs).toHaveLength(1)
+    expect(docs).toMatchObject([{ id: doc!.id, animal: h.animals.g, number: '3', oldNumbers: ['1', '2'] }])
+    expectNoNumberTwice(docs)
+    expect(quiet).not.toHaveBeenCalled()
+    quiet.mockRestore()
+  })
+
   it('stores nothing and passes the error on when a host hook throws after the write, with transactions on', async () => {
     const studbook = 'hook-fails-after'
     h.failAfterWrite('g')

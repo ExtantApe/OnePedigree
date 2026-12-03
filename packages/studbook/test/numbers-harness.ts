@@ -30,10 +30,11 @@ const numberAccess: CollectionConfig['access'] = { read: () => true, create: coo
  * numbers and before its write reaches the database, so a test can write in between the way another server process
  * would, straight through the Local API. With 'access' it holds an update earlier, in the update access check, which
  * runs before Payload's own read of the document. With `failAfter` set to an animal, the next write for that animal
- * throws in an afterChange hook, the way a host's own hook might after the write has reached the database. With
+ * throws in an afterChange hook, the way a host's own hook might after the write has reached the database (the
+ * made-up error, or `failWith` when a test gives one). With
  * `read` set, the next read of the collection through Payload's find is held before it reaches the database.
  */
-export type Gate = { animal?: string; operation?: 'create' | 'update' | 'access'; reached?: () => void; open?: Promise<void>; failAfter?: string; read?: { reached: () => void; open: Promise<void> } }
+export type Gate = { animal?: string; operation?: 'create' | 'update' | 'access'; reached?: () => void; open?: Promise<void>; failAfter?: string; failWith?: unknown; read?: { reached: () => void; open: Promise<void> } }
 
 /**
  * `ensureIndexes` and `autoIndex` are the adapter's and mongoose's own switches for building declared indexes. Pass
@@ -86,7 +87,9 @@ export async function startNumbering({ transactions, ensureIndexes = true, autoI
           ({ doc }) => {
             if (gate.failAfter && doc.animal === gate.failAfter) {
               gate.failAfter = undefined
-              throw new Error('A made-up host hook failed after the write')
+              const raised = gate.failWith ?? new Error('A made-up host hook failed after the write')
+              gate.failWith = undefined
+              throw raised
             }
             return doc
           },
@@ -184,9 +187,10 @@ export async function startNumbering({ transactions, ensureIndexes = true, autoI
     }
   }
 
-  /** Makes the named animal's next write on 'gated-numbers' throw in an afterChange hook. */
-  const failAfterWrite = (animal: string) => {
+  /** Makes the named animal's next write on 'gated-numbers' throw in an afterChange hook: the made-up error, or the one given. */
+  const failAfterWrite = (animal: string, error?: unknown) => {
     gate.failAfter = animals[animal]
+    gate.failWith = error
   }
 
   const stop = async () => {
