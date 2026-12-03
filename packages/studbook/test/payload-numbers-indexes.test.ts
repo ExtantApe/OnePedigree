@@ -125,6 +125,13 @@ describe('studbook numbering and the indexes the database really has (real Paylo
     expect(log()).toMatch(/has no unique index on \(studbook, number\) in the database/)
     expect(log()).toContain('studbook "sb1" stores number "4" 2 times')
     expect(log()).not.toMatch(/E11000/)
+
+    // The index covers the whole collection, so a studbook with no duplicate of its own is refused as well.
+    const elsewhere = await later.assign('c', {}, { studbook: 'no-duplicates-here' })
+    expect(elsewhere.status).toBe(500)
+    expect(elsewhere.body.error).toMatch(/unique indexes/)
+    expect(await later.stored('no-duplicates-here')).toEqual([])
+    expect(await later.stored('sb1')).toEqual(before)
   })
 
   it('counts a database it cannot list indexes for as missing them, unless the host answers an exact true', async () => {

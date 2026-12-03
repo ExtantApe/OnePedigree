@@ -30,9 +30,10 @@ const numberAccess: CollectionConfig['access'] = { read: () => true, create: coo
  * numbers and before its write reaches the database, so a test can write in between the way another server process
  * would, straight through the Local API. With 'access' it holds an update earlier, in the update access check, which
  * runs before Payload's own read of the document. With `failAfter` set to an animal, the next write for that animal
- * throws in an afterChange hook, the way a host's own hook might after the write has reached the database.
+ * throws in an afterChange hook, the way a host's own hook might after the write has reached the database. With
+ * `read` set, the next read of the collection through Payload's find is held before it reaches the database.
  */
-export type Gate = { animal?: string; operation?: 'create' | 'update' | 'access'; reached?: () => void; open?: Promise<void>; failAfter?: string }
+export type Gate = { animal?: string; operation?: 'create' | 'update' | 'access'; reached?: () => void; open?: Promise<void>; failAfter?: string; read?: { reached: () => void; open: Promise<void> } }
 
 /**
  * `ensureIndexes` and `autoIndex` are the adapter's and mongoose's own switches for building declared indexes. Pass
@@ -60,6 +61,17 @@ export async function startNumbering({ transactions, ensureIndexes = true, autoI
       },
       indexes: studbookNumberIndexes(numbers),
       hooks: {
+        beforeOperation: [
+          async ({ args, operation }) => {
+            const held = gate.read
+            if (held && operation === 'read') {
+              gate.read = undefined
+              held.reached()
+              await held.open
+            }
+            return args
+          },
+        ],
         beforeChange: [
           async ({ data, operation, originalDoc }) => {
             if (gate.animal && operation === gate.operation && (data.animal ?? originalDoc?.animal) === gate.animal) {
@@ -153,6 +165,25 @@ export async function startNumbering({ transactions, ensureIndexes = true, autoI
     return held
   }
 
+  /**
+   * Holds the next read of 'gated-numbers' through Payload's find, such as the endpoint's fresh read after a refused
+   * write. `reached` settles when that read arrives, and `release` lets it go on. Always call `release`.
+   */
+  const holdNextRead = () => {
+    let release!: () => void
+    const open = new Promise<void>((resolve) => (release = resolve))
+    let arrived!: () => void
+    const reached = new Promise<void>((resolve) => (arrived = resolve))
+    gate.read = { reached: arrived, open }
+    return {
+      reached,
+      release: () => {
+        gate.read = undefined
+        release()
+      },
+    }
+  }
+
   /** Makes the named animal's next write on 'gated-numbers' throw in an afterChange hook. */
   const failAfterWrite = (animal: string) => {
     gate.failAfter = animals[animal]
@@ -162,7 +193,7 @@ export async function startNumbering({ transactions, ensureIndexes = true, autoI
     await payload.destroy()
     if (!given) await mongo.stop()
   }
-  return { payload, mongo, users, animals, post, assign, renumberIt, stored, whileHeld, failAfterWrite, stop }
+  return { payload, mongo, users, animals, post, assign, renumberIt, stored, whileHeld, holdNextRead, failAfterWrite, stop }
 }
 
 /** One document per animal, and no number twice anywhere in the studbook, current or old. */

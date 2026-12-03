@@ -101,6 +101,53 @@ describe('studbook numbering endpoints with database transactions off (real Payl
     expect(docs.find((d) => d.animal === h.animals.h)).toMatchObject({ number: '91', oldNumbers: ['2', '3', '90'] })
   })
 
+  it('answers 409, and no stored-anyway 201, when another writer gives the same animal the same number between its read and its write', async () => {
+    const studbook = 'same-number-in-between'
+    // g reads no numbers, picks 1 and is held. Another writer stores 1 for g. The database refuses g's write as a
+    // duplicate, and the fresh read shows g with number 1: stored by the other writer, so this request stored nothing.
+    const quiet = vi.spyOn(h.payload.logger, 'error').mockImplementation(() => undefined)
+    const g = await h.whileHeld('g', 'create', () => h.assign('g', {}, gated(studbook)), async () => {
+      await h.payload.create({ collection: 'gated-numbers' as never, data: { studbook, animal: h.animals.g, number: '1' } as never })
+    })
+    expect(g.status).toBe(409)
+    expect(g.body).toEqual({ error: "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again." })
+    expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '1', oldNumbers: [] }])
+    expect(quiet).not.toHaveBeenCalled()
+    quiet.mockRestore()
+  })
+
+  it('answers 409, and no stored-anyway 200, when its renumber is refused as a duplicate and another writer makes the same move before its fresh read', async () => {
+    const studbook = 'same-move-in-between'
+    expect((await h.assign('g', {}, gated(studbook))).body).toMatchObject({ studbookNumber: '1' })
+    const [doc] = await h.stored(studbook, 'gated-numbers')
+    // g's renumber reads { 1, [] }, picks 2 and is held before its write. Another writer stores 2 for h, so the
+    // database refuses g's write as a duplicate. The fresh read that follows is held too: the other writer takes h's
+    // document away and moves g to 2 itself. The read then shows g as this request meant to leave it, by another's hand.
+    const quiet = vi.spyOn(h.payload.logger, 'error').mockImplementation(() => undefined)
+    let read: ReturnType<typeof h.holdNextRead> | undefined
+    let armed!: (other: { id: string }) => void
+    const whenArmed = new Promise<{ id: string }>((resolve) => (armed = resolve))
+    const request = h.whileHeld('g', 'update', () => h.renumberIt('g', {}, gated(studbook)), async () => {
+      const other = await h.payload.create({ collection: 'gated-numbers' as never, data: { studbook, animal: h.animals.h, number: '2' } as never })
+      read = h.holdNextRead()
+      armed(other as unknown as { id: string })
+    })
+    try {
+      const other = await whenArmed
+      await read!.reached
+      await h.payload.delete({ collection: 'gated-numbers' as never, id: other.id, overrideAccess: true })
+      await h.payload.update({ collection: 'gated-numbers' as never, id: doc!.id, data: { number: '2', oldNumbers: ['1'] } as never, overrideAccess: true })
+    } finally {
+      read?.release()
+    }
+    const g = await request
+    expect(g.status).toBe(409)
+    expect(g.body).toEqual({ error: "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again." })
+    expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ id: doc!.id, animal: h.animals.g, number: '2', oldNumbers: ['1'] }])
+    expect(quiet).not.toHaveBeenCalled()
+    quiet.mockRestore()
+  })
+
   it('says the number was stored, and moves the animal once, when a host hook throws after the write', async () => {
     const studbook = 'hook-fails-after'
     const quiet = vi.spyOn(h.payload.logger, 'error').mockImplementation(() => undefined)

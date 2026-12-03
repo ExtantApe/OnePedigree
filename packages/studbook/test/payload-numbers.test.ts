@@ -1,5 +1,5 @@
 import { commitTransaction, createLocalReq, initTransaction } from 'payload'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { expectNoNumberTwice, startNumbering } from './numbers-harness.js'
 
 let h: Awaited<ReturnType<typeof startNumbering>>
@@ -204,6 +204,21 @@ describe('studbook numbering endpoints (real Payload)', () => {
     })
     expect(g).toMatchObject({ status: 200, body: { studbookNumber: '81', oldNumbers: ['1', '70', '71', '80'] } })
     expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '81', oldNumbers: ['1', '70', '71', '80'] }])
+  })
+
+  it('answers 409, and no stored-anyway 201, when another writer gives the same animal the same number between its read and its write', async () => {
+    const studbook = 'same-number-in-between'
+    // g reads no numbers, picks 1 and is held. Another writer stores 1 for g. The database refuses g's write as a
+    // duplicate, and the fresh read shows g with number 1: stored by the other writer, so this request stored nothing.
+    const quiet = vi.spyOn(h.payload.logger, 'error').mockImplementation(() => undefined)
+    const g = await h.whileHeld('g', 'create', () => h.assign('g', {}, gated(studbook)), async () => {
+      await h.payload.create({ collection: 'gated-numbers' as never, data: { studbook, animal: h.animals.g, number: '1' } as never })
+    })
+    expect(g.status).toBe(409)
+    expect(g.body).toEqual({ error: "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again." })
+    expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '1', oldNumbers: [] }])
+    expect(quiet).not.toHaveBeenCalled()
+    quiet.mockRestore()
   })
 
   it('stores nothing and passes the error on when a host hook throws after the write, with transactions on', async () => {

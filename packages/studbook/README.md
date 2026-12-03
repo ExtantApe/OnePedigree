@@ -47,6 +47,8 @@ Declaring the indexes doesn't build them. The MongoDB adapter builds them at sta
    ```
 
    Decide which document of each pair is right, and renumber or remove the other.
+
+   The indexes cover the whole number collection, so **one stored duplicate blocks numbering in every studbook of that collection**, including studbooks with no duplicate of their own. Run both searches across the whole collection, as above, and clear everything they find.
 2. Start the server with `ensureIndexes: true` on the adapter. Payload then waits for the indexes before it finishes connecting.
 
 If duplicates are still stored at step 2, the server doesn't start: Payload reports that it cannot connect to MongoDB, with MongoDB's own `E11000 duplicate key error` naming the index and the first duplicate value. That message is Payload's and MongoDB's, and this package can't reword it. Go back to step 1.
@@ -54,6 +56,8 @@ If duplicates are still stored at step 2, the server doesn't start: Payload repo
 To get the clearer message at startup with `ensureIndexes` off, call `studbookNumberIndexProblem(payload, numbers)` in `onInit`. It gives `null` when both indexes are there, or the same text the endpoints log, and you can throw it. Just after a start with `ensureIndexes` off, the background build may still be running, so a message in `onInit` can come early, and numbering answers 500 for as long as the build takes. Turning `ensureIndexes` on avoids both.
 
 On a database other than MongoDB the package can't list the indexes itself, so numbering is refused unless you pass `indexesInDatabase` in `numbers`: a function that answers `true` once the database has both. That path is not tested against a real SQL database.
+
+When two server processes number the same animal at the same moment and pick the same number, one write is stored and the database refuses the other as a duplicate. The refused request answers 409 with "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again." A renumber answers the same when its write is refused as a duplicate and the animal already stands at that number. This is tested on MongoDB only.
 
 With database transactions off, a hook of yours on the number collection that throws after a write (an `afterChange`, for example) can't undo the write. The endpoint then answers 201 or 200 with the stored number and a `notices` line saying a later step failed, and logs the error. With transactions on, the write is rolled back and the error is passed on.
 

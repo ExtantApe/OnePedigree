@@ -154,6 +154,31 @@ function writeConflict(e: unknown) {
   return false
 }
 
+/**
+ * A write the database refused because a unique index already held its value. Payload's database adapters turn that
+ * into a validation error that says the value must be unique, in the request's language. The database's own error
+ * codes are read too (MongoDB, Postgres, SQLite), for an adapter that passes them on. A write refused this way was
+ * never stored.
+ */
+function duplicateRefusal(req: PayloadRequest, e: unknown) {
+  type Raised = { name?: unknown; code?: unknown; cause?: unknown; data?: { errors?: { message?: unknown }[] } }
+  const unique = new Set<unknown>(['Value must be unique'])
+  try {
+    unique.add((req.t as unknown as (key: string) => string)('error:valueMustBeUnique'))
+  } catch {
+    // The English wording is still looked for.
+  }
+  for (let x = e as Raised | undefined, depth = 0; x && typeof x === 'object' && depth < 4; x = x.cause as Raised | undefined, depth++) {
+    if (x.code === 11000 || x.code === '23505' || x.code === 'SQLITE_CONSTRAINT_UNIQUE') return true
+    const errors = x.name === 'ValidationError' ? x.data?.errors : undefined
+    if (errors?.length && errors.every((f) => unique.has(f?.message))) return true
+  }
+  return false
+}
+
+/** The 409 for a write the database refused as a duplicate while the animal already stands as this request meant to leave it. */
+const NUMBERED_MEANWHILE = "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again."
+
 const sameList = (a: readonly string[] = [], b: readonly string[] = []) => a.length === b.length && a.every((x, i) => x === b[i])
 
 type Body = { animal?: unknown; temporary?: unknown; number?: unknown; to?: unknown }
@@ -257,6 +282,9 @@ export function studbookNumberEndpoints(options: {
               if (now.some((x) => x.animal.id === animal) || usedNumbers(now.map((x) => x.animal)).has(number)) continue
               throw e
             }
+            // The animal has this very number, and the database refused this write as a duplicate: another request
+            // stored it, and this one stored nothing. Only a failure after the write means this request's was kept.
+            if (duplicateRefusal(req, e)) return problem(409, NUMBERED_MEANWHILE)
             created = kept.doc
             notices.push(storedAnyway(req, e))
           }
@@ -321,6 +349,8 @@ export function studbookNumberEndpoints(options: {
             // Without database transactions a host hook that throws after the write leaves the move stored. Going
             // round again would move the animal once more, so say the move was stored.
             if (current && before && after && mine && mine.studbookNumber === after.studbookNumber && sameList(mine.oldNumbers, after.oldNumbers)) {
+              // The database refused this write as a duplicate, so the move now stored is another request's.
+              if (duplicateRefusal(req, e)) return problem(409, NUMBERED_MEANWHILE)
               id = current.doc.id
               notices = [...notices, storedAnyway(req, e)]
             } else {
