@@ -28,7 +28,7 @@ So the OneOrigin tools are built differently.
 - **No account needed.** The Mac apps run on your computer. They use the internet only when you ask for public data or check for updates.
 - **Your files stay yours.** Everything is saved as plain, documented files you can open without us. If we vanished tomorrow, your work would still be readable.
 - **Your source files aren't touched.** Your extra information lives beside them.
-- **The code is open to read and improve.** Anyone can read, change and share it for noncommercial use, with attribution, under [PolyForm Noncommercial](https://polyformproject.org/licenses/noncommercial/1.0.0). A business that wants to use it commercially can ask for a separate license. This license makes the code source-available. It isn't an open source license.
+- **The code is source-available.** Anyone can read, change and share it for noncommercial use, with attribution, under [PolyForm Noncommercial](https://polyformproject.org/licenses/noncommercial/1.0.0). A business that wants to use it commercially can ask for a separate license. This is not an open source license.
 - **Honesty over polish.** The tools say what they don't know and what a result can't tell you. Unknown stays unknown.
 
 These commitments cover the tools. Services that have real ongoing costs, such as lab testing, are separate and priced as what they are.
@@ -52,7 +52,7 @@ No tool needs another. Connections are optional, and they use plain files or a s
 
 ## One suite, each its own
 
-The tools share a look, a way of behaving and a set of beliefs. Each keeps its own purpose, layout and color. Together they follow the [suite guidelines](guidelines.md), which turn this page into specific rules. The marks are in [marks/](marks/). The Mac apps still use their earlier icons.
+The tools share a look and a set of commitments. Each keeps its own purpose, layout and color. Together they follow the [suite guidelines](guidelines.md), which turn this page into specific rules. The marks are in [marks/](marks/). The Mac apps still use their earlier icons.
 
 ## Names
 
