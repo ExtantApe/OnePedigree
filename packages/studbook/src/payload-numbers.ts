@@ -155,29 +155,59 @@ function writeConflict(e: unknown) {
 }
 
 /**
+ * What `duplicateRefusal` needs to know about this request and this database: the words Payload uses for "must be
+ * unique" in the reader's language, and the collection's full name in MongoDB (`database.collection`) when known.
+ */
+export type RefusalContext = { uniqueMessages?: readonly string[]; namespace?: string }
+
+/** Reads that context from a request. Anything that can't be read is left out, which makes the check refuse to count. */
+export function refusalContext(req: Pick<PayloadRequest, 't' | 'payload'>, n: Pick<StudbookNumbersOptions, 'collection'>): RefusalContext {
+  const uniqueMessages = ['Value must be unique']
+  try {
+    const said = (req.t as unknown as ((key: string) => unknown) | undefined)?.('error:valueMustBeUnique')
+    if (typeof said === 'string' && said) uniqueMessages.push(said)
+  } catch {
+    // Without a translator only Payload's English wording is known.
+  }
+  const model = (req.payload.db as unknown as { collections?: Record<string, { collection?: { namespace?: unknown } } | undefined> }).collections?.[n.collection]
+  const namespace = typeof model?.collection?.namespace === 'string' ? model.collection.namespace : undefined
+  return { uniqueMessages, namespace }
+}
+
+/**
  * A write to the number collection that the database refused because one of its two unique indexes already held the
  * value. Such a write was never stored. Only two shapes count:
  *
- * - Payload's validation error for the number collection itself, with every path it names being the studbook field.
- *   The MongoDB adapter names the first field of the index that refused, and both indexes start with the studbook
- *   field as `studbookNumberIndexes` declares them.
- * - MongoDB's own duplicate-key error (11000), when its key pattern or key value names the number or animal field.
+ * - Payload's validation error for the number collection itself, with every path it names being the studbook field
+ *   and every message being Payload's own "must be unique" wording in the reader's language. The MongoDB adapter
+ *   names the first field of the index that refused, and both indexes start with the studbook field as
+ *   `studbookNumberIndexes` declares them. A host hook on the number collection can raise a validation error for the
+ *   same collection and path, but it doesn't carry that message unless the hook copies it.
+ * - MongoDB's own duplicate-key error (11000), when its message names this collection and its key is exactly the
+ *   studbook and number fields, or the studbook and animal fields.
  *
  * Anything else is not counted: a unique error from another collection, as a host hook's own write may raise after
- * the numbering write was stored, or one that names another field. Exported for the tests; it is not part of the
- * package's entry points.
+ * the numbering write was stored, a validation error from a hook of the number collection, or one that names
+ * another field. Exported for the tests; it is not part of the package's entry points.
  */
-export function duplicateRefusal(n: Pick<StudbookNumbersOptions, 'collection' | 'studbookField' | 'animalField' | 'numberField'>, e: unknown): boolean {
-  type Raised = { name?: unknown; code?: unknown; cause?: unknown; keyPattern?: unknown; keyValue?: unknown; data?: { collection?: unknown; errors?: unknown } }
-  const names = (v: unknown) => (v && typeof v === 'object' ? Object.keys(v) : [])
+export function duplicateRefusal(n: Pick<StudbookNumbersOptions, 'collection' | 'studbookField' | 'animalField' | 'numberField'>, e: unknown, context: RefusalContext = {}): boolean {
+  type Raised = { name?: unknown; code?: unknown; message?: unknown; cause?: unknown; keyPattern?: unknown; keyValue?: unknown; data?: { collection?: unknown; errors?: unknown } }
+  const keys = (v: unknown) => (v && typeof v === 'object' ? Object.keys(v) : [])
+  const same = (have: string[], want: string[]) => have.length === want.length && want.every((k) => have.includes(k))
   for (let x = e as Raised | undefined, depth = 0; x && typeof x === 'object' && depth < 4; x = x.cause as Raised | undefined, depth++) {
     if (x.name === 'ValidationError') {
       const errors = x.data?.errors
-      if (x.data?.collection === n.collection && Array.isArray(errors) && errors.length > 0 && errors.every((f: { path?: unknown } | null) => f?.path === n.studbookField)) return true
+      if (
+        x.data?.collection === n.collection &&
+        Array.isArray(errors) &&
+        errors.length > 0 &&
+        errors.every((f: { path?: unknown; message?: unknown } | null) => f?.path === n.studbookField && typeof f.message === 'string' && Boolean(context.uniqueMessages?.includes(f.message)))
+      )
+        return true
     }
-    if (x.code === 11000) {
-      const named = [...names(x.keyPattern), ...names(x.keyValue)]
-      if (named.includes(n.numberField) || named.includes(n.animalField)) return true
+    if (x.code === 11000 && context.namespace && typeof x.message === 'string' && x.message.includes(`collection: ${context.namespace} `)) {
+      const named = keys(x.keyPattern).length ? keys(x.keyPattern) : keys(x.keyValue)
+      if (same(named, [n.studbookField, n.numberField]) || same(named, [n.studbookField, n.animalField])) return true
     }
   }
   return false
@@ -291,7 +321,7 @@ export function studbookNumberEndpoints(options: {
             }
             // The animal has this very number, and the database refused this write as a duplicate: another request
             // stored it, and this one stored nothing. Only a failure after the write means this request's was kept.
-            if (duplicateRefusal(n, e)) return problem(409, NUMBERED_MEANWHILE)
+            if (duplicateRefusal(n, e, refusalContext(req, n))) return problem(409, NUMBERED_MEANWHILE)
             created = kept.doc
             notices.push(storedAnyway(req, e))
           }
@@ -357,7 +387,7 @@ export function studbookNumberEndpoints(options: {
             // round again would move the animal once more, so say the move was stored.
             if (current && before && after && mine && mine.studbookNumber === after.studbookNumber && sameList(mine.oldNumbers, after.oldNumbers)) {
               // The database refused this write as a duplicate, so the move now stored is another request's.
-              if (duplicateRefusal(n, e)) return problem(409, NUMBERED_MEANWHILE)
+              if (duplicateRefusal(n, e, refusalContext(req, n))) return problem(409, NUMBERED_MEANWHILE)
               id = current.doc.id
               notices = [...notices, storedAnyway(req, e)]
             } else {

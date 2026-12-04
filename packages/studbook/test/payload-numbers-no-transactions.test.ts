@@ -201,4 +201,27 @@ describe('studbook numbering endpoints with database transactions off (real Payl
     expect(quiet).toHaveBeenCalledTimes(4)
     quiet.mockRestore()
   })
+
+  it('answers 201 or 200 with the stored notice, and no 409, when a hook of the number collection itself raises a validation error on the studbook field', async () => {
+    const quiet = vi.spyOn(h.payload.logger, 'error').mockImplementation(() => undefined)
+    const stored = 'This number was stored, but a step that runs after saving failed on the server. Check the record before relying on anything that step does.'
+    // The same collection and path as a real refusal, with a host rule's own wording.
+    const fromTheHook = () => new ValidationError({ collection: 'gated-numbers', errors: [{ message: 'A made-up host rule failed', path: 'studbook' }] })
+    const studbook = 'own-hook-validation'
+    h.failAfterWrite('g', fromTheHook())
+    const first = await h.assign('g', {}, gated(studbook))
+    expect(first.status).toBe(201)
+    expect(first.body).toEqual({ animal: h.animals.g, studbookNumber: '1', oldNumbers: [], notices: [stored] })
+    expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '1', oldNumbers: [] }])
+
+    h.failAfterWrite('g', fromTheHook())
+    const moved = await h.renumberIt('g', {}, gated(studbook))
+    expect(moved.status).toBe(200)
+    expect(moved.body).toEqual({ animal: h.animals.g, studbookNumber: '2', oldNumbers: ['1'], notices: ["1 was a permanent number; it is kept as an old number and won't be given again", stored] })
+    const docs = await h.stored(studbook, 'gated-numbers')
+    expect(docs).toMatchObject([{ animal: h.animals.g, number: '2', oldNumbers: ['1'] }])
+    expectNoNumberTwice(docs)
+    expect(quiet).toHaveBeenCalledTimes(2)
+    quiet.mockRestore()
+  })
 })
