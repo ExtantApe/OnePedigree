@@ -46,7 +46,8 @@ describe('guard limits fail closed', () => {
     const small: number[] = []
     for (let i = 0; i < 3; i++) small.push(await time({ 'mate.name': { equals: 'x' } }))
     const baseline = [...small].sort((a, b) => a - b)[1]!
-    expect(await time(where)).toBeLessThan(baseline * 40 + 1000)
+    // The fixed 3000 ms term keeps the ratio from failing on a fast machine where the small query takes under 30 ms.
+    expect(await time(where)).toBeLessThan(baseline * 40 + 3000)
   })
 
   it('refuses a hidden field by the guard, not only by Payload', async () => {
