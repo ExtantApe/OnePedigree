@@ -217,7 +217,7 @@ export function duplicateRefusal(n: Pick<StudbookNumbersOptions, 'collection' | 
 }
 
 /** The 409 for a write the database refused as a duplicate while the animal already stands as this request meant to leave it. */
-const NUMBERED_MEANWHILE = "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again."
+const NUMBERED_MEANWHILE = "The number collection refused a write as a duplicate, and this animal already holds the number this request meant to give it. Either another request stored it at the same moment, or a hook of yours refused its own write to the number collection after this request stored it. Read the animal's current number before trying again."
 
 const sameList = (a: readonly string[] = [], b: readonly string[] = []) => a.length === b.length && a.every((x, i) => x === b[i])
 
@@ -323,7 +323,7 @@ export function studbookNumberEndpoints(options: {
               throw e
             }
             // The animal has this very number, and the database refused this write as a duplicate: another request
-            // stored it, and this one stored nothing. Only a failure after the write means this request's was kept.
+            // stored it, or a hook's own write was refused after this request stored it; the two can't be told apart. Only a failure after the write means this request's was kept.
             if (duplicateRefusal(n, e, refusalContext(req, n))) return problem(409, NUMBERED_MEANWHILE)
             created = kept.doc
             notices.push(storedAnyway(req, e))

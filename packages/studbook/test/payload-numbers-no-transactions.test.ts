@@ -111,7 +111,7 @@ describe('studbook numbering endpoints with database transactions off (real Payl
       await h.payload.create({ collection: 'gated-numbers' as never, data: { studbook, animal: h.animals.g, number: '1' } as never })
     })
     expect(g.status).toBe(409)
-    expect(g.body).toEqual({ error: "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again." })
+    expect(g.body).toEqual({ error: "The number collection refused a write as a duplicate, and this animal already holds the number this request meant to give it. Either another request stored it at the same moment, or a hook of yours refused its own write to the number collection after this request stored it. Read the animal's current number before trying again." })
     expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '1', oldNumbers: [] }])
     expect(quiet).not.toHaveBeenCalled()
     quiet.mockRestore()
@@ -143,7 +143,7 @@ describe('studbook numbering endpoints with database transactions off (real Payl
     }
     const g = await request
     expect(g.status).toBe(409)
-    expect(g.body).toEqual({ error: "Another request numbered this animal at the same moment, and this request stored nothing. Read the animal's current number before trying again." })
+    expect(g.body).toEqual({ error: "The number collection refused a write as a duplicate, and this animal already holds the number this request meant to give it. Either another request stored it at the same moment, or a hook of yours refused its own write to the number collection after this request stored it. Read the animal's current number before trying again." })
     expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ id: doc!.id, animal: h.animals.g, number: '2', oldNumbers: ['1'] }])
     expect(quiet).not.toHaveBeenCalled()
     quiet.mockRestore()
@@ -236,5 +236,19 @@ describe('studbook numbering endpoints with database transactions off (real Payl
     const docs = await h.stored(studbook, 'gated-numbers')
     expect(docs.map((d) => [d.animal, d.number, d.oldNumbers]).sort()).toEqual([[h.animals.h, '9', ['1']], [h.animals.g, '10', []]].sort())
     expectNoNumberTwice(docs)
+  })
+
+  it('answers 409 that says the number may be stored when a hook of the number collection has its own write refused as a duplicate', async () => {
+    const studbook = 'hook-own-duplicate'
+    const quiet = vi.spyOn(h.payload.logger, 'error').mockImplementation(() => undefined)
+    // The hook's own write raises the database's duplicate-key error on the studbook and number fields, in this collection.
+    const dup = Object.assign(new Error('E11000 duplicate key error collection: studbook.gated-numbers index: studbook_1_number_1 dup key: (made-up)'), { code: 11000, keyPattern: { studbook: 1, number: 1 }, keyValue: { studbook, number: '1' } })
+    h.failAfterWrite('g', dup)
+    const g = await h.assign('g', {}, gated(studbook))
+    expect(g.status).toBe(409)
+    expect(String(g.body.error)).toMatch(/hook of yours refused its own write/)
+    // The request's own number is stored, which is why the text can't say nothing was stored.
+    expect(await h.stored(studbook, 'gated-numbers')).toMatchObject([{ animal: h.animals.g, number: '1', oldNumbers: [] }])
+    quiet.mockRestore()
   })
 })
