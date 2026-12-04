@@ -55,7 +55,7 @@ export const cohortReadabilityTests = (hiddenRecords: 'omit' | 'placeholder', { 
     const a: Record<string, string> = {}
     const c: Record<string, string> = {}
     /** What the reader sees in place of a cohort they can't read. */
-    const masked = (api: 'local' | 'graphql' = 'local') => (hiddenRecords === 'placeholder' && api === 'local' ? { private: true } : null)
+    const masked = (api: 'local' | 'graphql' = 'local') => (hiddenRecords === 'placeholder' && api === 'local' ? { private: true } : api === 'graphql' ? null : undefined)
 
     const animal = async (key: string, data: Record<string, unknown> = {}) => {
       a[key] = String((await payload.create({ collection: 'animals' as never, data: { name: key, ...data } as never })).id)
@@ -238,6 +238,21 @@ export const cohortReadabilityTests = (hiddenRecords: 'omit' | 'placeholder', { 
         }
         const open = await asUser('editor', 'In open')
         expect(open.clutch).toBe(c.Open)
+      })
+
+      it('leaves a hidden dam or cohort out of the document in omit mode, so it looks like no value', async () => {
+        const id = String((await payload.create({ collection: 'animals' as never, data: { name: 'Hidden dam kid', clutch: c.Closed, dam: a.Secret } as never })).id)
+        const doc = (await payload.findByID({ collection: 'animals' as never, id, depth: 0, overrideAccess: false, user: users.editor } as never)) as unknown as Doc
+        if (hiddenRecords === 'omit') {
+          expect('clutch' in doc).toBe(false)
+          expect('dam' in doc).toBe(false)
+          expect(JSON.stringify(doc)).not.toMatch(/"(clutch|dam)"/)
+        } else {
+          expect(doc.clutch).toEqual({ private: true })
+          expect(doc.dam).toEqual({ private: true })
+        }
+        const all = (await payload.findByID({ collection: 'animals' as never, id, depth: 0, locale: 'all', overrideAccess: false, user: users.editor } as never)) as unknown as Doc
+        expect(JSON.stringify(all)).not.toContain(c.Closed!)
       })
 
       it('shows the cohort as stored to a reader who can read it, and to trusted code', async () => {

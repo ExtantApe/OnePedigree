@@ -161,6 +161,26 @@ export async function readableCohortIds(req: PayloadRequest, opts: ResolvedOptio
 /** The stored cohort reference on an individual, where the mapping keeps it (null when cohorts are off). */
 const cohortPath = (opts: ResolvedOptions): string | null => (opts.cohorts && opts.fields.parentage.cohort) || null
 
+const notAnObject = (group: string) => new APIError(`This write can’t be saved: ${group} must be an object. Send it as an object, or leave it out.`, 400)
+
+/**
+ * Refuses a write in which a group on the way to one of `paths` is something other than an object (an array, a
+ * string, a number), in what the caller sent or after the host's own hooks. Called before any stored value is looked
+ * at, so the answer is the same whether or not the record stores something the requester can't read.
+ */
+const refuseNonObjectGroups = (docs: unknown[], paths: string[]): void => {
+  for (const path of paths) {
+    const keys = path.split('.')
+    for (let i = 1; i < keys.length; i++) {
+      const group = keys.slice(0, i).join('.')
+      for (const doc of docs) {
+        const v = getAt(doc, group)
+        if (v != null && (typeof v !== 'object' || Array.isArray(v))) throw notAnObject(group)
+      }
+    }
+  }
+}
+
 /**
  * Writes `value` at `path`. A group missing on the way (left out, or set to null by a host hook) is made, so a kept
  * value is never dropped with its group; removing a value (`undefined`) makes nothing. Anything else in the way of a
@@ -175,7 +195,8 @@ const setAt = (doc: Record<string, unknown>, path: string, value: unknown) => {
       o[k] = {}
     } else if (typeof o[k] !== 'object' || Array.isArray(o[k])) {
       if (value === undefined) return
-      throw new Error(`OnePedigree could not keep the stored value at ${path}.`)
+      // A backstop: `refuseNonObjectGroups` answers this before any stored value is looked at.
+      throw notAnObject(keys.slice(0, keys.indexOf(k) + 1).join('.'))
     }
     o = o[k] as Record<string, unknown>
   }
@@ -220,7 +241,7 @@ export const parentageAfterRead =
       const { slots } = slotsAt(doc, cPath, codes)
       const ids = slots.flatMap((s) => idsIn(s.value).ids)
       const ok = ids.length ? await readableCohortIds(req, opts, ids).catch(noCohortsOnFailure) : new Set<string>()
-      for (const s of slots) if (namesHidden(s, ok)) s.set(placeholder ? { private: true } : null)
+      for (const s of slots) if (namesHidden(s, ok)) s.set(placeholder ? { private: true } : graphQL ? null : undefined)
     }
     const found = parentSlotPaths(opts).map((p) => ({ ...p, ...slotsAt(doc, p.path, codes) }))
     const ids = found.flatMap((f) => f.slots.flatMap((s) => idsIn(s.value).ids))
@@ -232,7 +253,7 @@ export const parentageAfterRead =
         if (!namesHidden(s, ok)) continue
         if (placeholder) s.set({ private: true })
         else if (f.row && s.drop && !graphQL) s.drop()
-        else s.set(null)
+        else s.set(graphQL ? null : undefined)
       }
       f.done()
     }
@@ -458,6 +479,10 @@ export const keepHiddenParents =
     if (operation !== 'update' || !data || !originalDoc || context[trustedKey] === TRUSTED_ON) return data
     const restore = restoring(req, collection?.slug ?? opts.collection, originalDoc.id)
     const codes = localeCodes(req.payload)
+    // Before anything stored is looked at: a group that isn't an object gets one answer for every record. The paths
+    // are the ones values are written at: role fields, the rows (the path without the row's own field), pickers, cohort.
+    const cohort = cohortPath(opts)
+    refuseNonObjectGroups([data, sentFor(req, restore, data as Record<string, unknown>)], [...parentSlotPaths(opts).map((p) => (p.row ? p.path.slice(0, p.path.lastIndexOf('.')) : p.path)), ...(cohort ? [cohort] : [])])
     const stored = storedIds(originalDoc, opts, codes)
     if (!stored.length) return data
     const ok = await readableIds(req, opts, stored)
@@ -761,9 +786,9 @@ export const dropUnreadableOnDuplicate =
   }
 
 /**
- * A cohort's birthing parent the reader may not read comes back as `{ private: true }` (or null with
- * `hiddenRecords: 'omit'` and in GraphQL), like a hidden parent on an individual, in every shape and locale. Trusted
- * reads are unchanged.
+ * A cohort's birthing parent the reader may not read comes back as `{ private: true }`, is left out of the record with
+ * `hiddenRecords: 'omit'`, and is null in GraphQL, like a hidden parent on an individual, in every shape and locale.
+ * Trusted reads are unchanged.
  */
 export const birthParentAfterRead =
   (opts: ResolvedOptions): CollectionAfterReadHook =>
@@ -774,7 +799,8 @@ export const birthParentAfterRead =
     const ids = slots.flatMap((s) => idsIn(s.value).ids)
     if (!ids.length && !slots.some((s) => s.undecided || idsIn(s.value).undecided)) return doc
     const ok = ids.length ? await readableIds(req, opts, ids) : new Set<string>()
-    for (const s of slots) if (namesHidden(s, ok)) s.set(opts.hiddenRecords === 'placeholder' && req.payloadAPI !== 'GraphQL' ? { private: true } : null)
+    const graphQL = req.payloadAPI === 'GraphQL'
+    for (const s of slots) if (namesHidden(s, ok)) s.set(opts.hiddenRecords === 'placeholder' && !graphQL ? { private: true } : graphQL ? null : undefined)
     return doc
   }
 
@@ -792,6 +818,8 @@ export const keepHiddenBirthParent =
     if (!field || (operation !== 'update' && operation !== 'create') || !data || context[trustedKey] === TRUSTED_ON) return data
     const codes = localeCodes(req.payload)
     const prior = operation === 'update' && originalDoc ? originalDoc : null
+    // Before anything stored is looked at: a group that isn't an object gets one answer for every record.
+    refuseNonObjectGroups([data, prior ? sentFor(req, restoring(req, collection?.slug ?? opts.cohorts!.collection, prior.id), data as Record<string, unknown>) : data], [field])
     const stored = prior ? slotsAt(prior, field, codes).slots.flatMap((s) => idsIn(s.value).ids) : []
     const fail = (message: string): never => {
       throw new ValidationError({ collection: opts.cohorts!.collection, errors: [{ path: field, message }] })
