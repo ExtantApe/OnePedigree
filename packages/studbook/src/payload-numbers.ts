@@ -169,8 +169,11 @@ export function refusalContext(req: Pick<PayloadRequest, 't' | 'payload'>, n: Pi
   } catch {
     // Without a translator only Payload's English wording is known.
   }
-  const model = (req.payload.db as unknown as { collections?: Record<string, { collection?: { namespace?: unknown } } | undefined> }).collections?.[n.collection]
-  const namespace = typeof model?.collection?.namespace === 'string' ? model.collection.namespace : undefined
+  // A Mongoose model has no `namespace`. Its database is `model.db.name` and its collection `collection.collectionName`.
+  const model = (req.payload.db as unknown as { collections?: Record<string, { db?: { name?: unknown }; collection?: { collectionName?: unknown } } | undefined> }).collections?.[n.collection]
+  const database = model?.db?.name
+  const name = model?.collection?.collectionName
+  const namespace = typeof database === 'string' && database && typeof name === 'string' && name ? `${database}.${name}` : undefined
   return { uniqueMessages, namespace }
 }
 

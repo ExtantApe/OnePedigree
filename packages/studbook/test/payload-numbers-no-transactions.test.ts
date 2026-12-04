@@ -224,4 +224,17 @@ describe('studbook numbering endpoints with database transactions off (real Payl
     expect(quiet).toHaveBeenCalledTimes(2)
     quiet.mockRestore()
   })
+
+  it('gives a number back and numbers again when the write was stored but another document held that number before (real overlap)', async () => {
+    const studbook = 'reuse-in-between'
+    // g reads no numbers, picks 1 and is held. Meanwhile another animal is stored as number 9 with 1 among its old
+    // numbers. The unique indexes see no clash, so g's write goes in; the look after the write finds 1 was used.
+    const g = await h.whileHeld('g', 'create', () => h.assign('g', {}, gated(studbook)), async () => {
+      await h.payload.create({ collection: 'gated-numbers' as never, data: { studbook, animal: h.animals.h, number: '9', oldNumbers: ['1'] } as never })
+    })
+    expect(g).toMatchObject({ status: 201, body: { animal: h.animals.g, studbookNumber: '10', oldNumbers: [] } })
+    const docs = await h.stored(studbook, 'gated-numbers')
+    expect(docs.map((d) => [d.animal, d.number, d.oldNumbers]).sort()).toEqual([[h.animals.h, '9', ['1']], [h.animals.g, '10', []]].sort())
+    expectNoNumberTwice(docs)
+  })
 })
