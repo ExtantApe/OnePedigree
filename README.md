@@ -89,6 +89,7 @@ A desktop app (`apps/desktop`, Tauri) for anyone, any species:
 - **Build your own tree** for any species and save it as plain OnePedigree JSON (no special
   file type); export to GEDCOM or JSON at any time.
 - Every pedigree view, colours, Mother/Father or Dam/Sire wording.
+- **No studbook view yet.** The studbook package isn't in the Mac app; it's planned (see `docs/architecture/studbook-mac.md`).
 - **Updates itself** from GitHub releases (signed); turn it off in Settings.
 
 ### Install

@@ -6,7 +6,7 @@ A species-neutral pedigree framework: a portable data model, validation, bounded
 
 ```text
 apps        desktop (Mac, Tauri)    playground
-adapters    react                   payload
+adapters    react                   studbook                payload
 domain      core (model, validation, traversal, projections, layout, formats)
 ```
 
@@ -16,8 +16,9 @@ Dependencies only point downward. `core` has no runtime dependencies and no Reac
 | --- | --- |
 | `@extantape/onepedigree-core` | Data model, normalization, validation, traversal, projections, layout, serialization |
 | `@extantape/onepedigree-react` | Server-renderable SVG views, explorer, headless hooks, CSS-variable styling |
+| `@extantape/onepedigree-studbook` | Studbook records and analysis for managed populations: kinship, inbreeding, mean kinship, gene diversity, founder genome equivalents and studbook numbers, with an optional Payload endpoint. Depends on `core` only |
 | `@extantape/payload-plugin-onepedigree` | Managed, standard or mapped collections, cycle-safe writes, deletion policies, permission-aware endpoints |
-| `apps/desktop` | Opens GEDCOM, CSV and OnePedigree JSON. A GEDCOM is never changed; extras live in a companion file |
+| `apps/desktop` | Opens GEDCOM, CSV/TSV and OnePedigree JSON. A GEDCOM is never changed; extras live in a companion file |
 
 ## Data flow
 
