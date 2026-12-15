@@ -115,7 +115,7 @@ rendered) and `dist/index.html` (interactive; serve the folder, e.g. `python3 -m
 
 ## Part of the OneOrigin suite
 
-OnePedigree works on its own or with the other OneOrigin tools: [OneTaxonomy](https://github.com/ExtantApe/OneTaxonomy), [OneLineage](https://github.com/ExtantApe/OneLineage) (coming soon), [OnePhylogeny](https://github.com/ExtantApe/OnePhylogeny) and [OneFamily](https://github.com/ExtantApe/OneFamily), which draws its family trees with OnePedigree's views. See [the suite](https://github.com/ExtantApe/OnePhylogeny/blob/main/docs/oneorigin/README.md) and its [guidelines](https://github.com/ExtantApe/OnePhylogeny/blob/main/docs/oneorigin/guidelines.md).
+OnePedigree works on its own or with the other OneOrigin tools: [OneTaxonomy](https://github.com/ExtantApe/OneTaxonomy), [OneLineage](https://github.com/ExtantApe/OneLineage) (coming soon) and [OnePhylogeny](https://github.com/ExtantApe/OnePhylogeny). See [the suite](https://github.com/ExtantApe/OnePhylogeny/blob/main/docs/oneorigin/README.md) and its [guidelines](https://github.com/ExtantApe/OnePhylogeny/blob/main/docs/oneorigin/guidelines.md).
 
 ## Documentation
 

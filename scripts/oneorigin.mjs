@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// OneOrigin brand copy: build, lock and check. No dependencies; the same file in OnePhylogeny, OnePedigree and OneTaxonomy.
+// OneOrigin brand copy: build, lock and check. No dependencies; the same file in OnePhylogeny, OnePedigree, OneTaxonomy and OneLineage.
 //
 // The source is OnePhylogeny's docs/oneorigin/. Each tool carries a copy in brand/oneorigin/, and brand/oneorigin.lock
 // records the source repo, the source commit and a sha256 of every copied file, plus the CSS files built from the copy.
+// Folders listed in UNSYNCED stay in the source only: they are never copied, locked or compared.
 //
 //   node scripts/oneorigin.mjs build [--prefix ophy --out apps/desktop/src/oneorigin.css]
 //       Writes CSS custom properties from brand/oneorigin/tokens.json under the tool's prefix. With --prefix and --out it
@@ -29,6 +30,8 @@ export const COPY_PATH = 'brand/oneorigin'
 export const LOCK_PATH = 'brand/oneorigin.lock'
 export const SOURCE_REPO = 'https://github.com/ExtantApe/OnePhylogeny'
 export const SOURCE_BRANCH = 'main'
+// Kept in the source for possible reuse elsewhere, and not part of the brand the tools carry.
+export const UNSYNCED = ['marks/unused/']
 
 const HEX = /^#[0-9a-f]{6}$/
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
@@ -52,6 +55,11 @@ export function listFiles(dir) {
 /** sha256 of every file under dir. */
 export function hashFiles(dir) {
   return Object.fromEntries(listFiles(dir).map((f) => [f, sha256(readFileSync(join(dir, f)))]))
+}
+
+/** sha256 of every file under a source dir that the tools carry, leaving out UNSYNCED. */
+export function sourceFiles(dir) {
+  return Object.fromEntries(Object.entries(hashFiles(dir)).filter(([f]) => !UNSYNCED.some((p) => f.startsWith(p))))
 }
 
 /** Checks tokens.json against the rules tokens.schema.json states, without a validator. Returns a list of problems. */
@@ -166,9 +174,10 @@ export function lock(root, { source, copy = false, commit } = {}) {
   if (copy && resolve(sourceDir) !== resolve(copyDir)) {
     rmSync(copyDir, { recursive: true, force: true })
     cpSync(sourceDir, copyDir, { recursive: true })
+    for (const p of UNSYNCED) rmSync(join(copyDir, p), { recursive: true, force: true })
   }
   const files = hashFiles(copyDir)
-  const diff = compare(hashFiles(sourceDir), files)
+  const diff = compare(sourceFiles(sourceDir), files)
   if (diff.length) throw new Error(`${COPY_PATH} doesn't match the source (use --copy to copy it):\n- ${diff.join('\n- ')}`)
   const previous = readLock(root)
   const value = {
@@ -195,7 +204,7 @@ export function compare(expected, actual) {
 
 async function sourceHashes(root, lockValue, { source, offline }) {
   const local = source && !/^https?:\/\//.test(source) ? join(resolve(source), SOURCE_PATH) : !source ? join(root, SOURCE_PATH) : null
-  if (local && existsSync(local) && statSync(local).isDirectory()) return { where: local, files: hashFiles(local), complete: true }
+  if (local && existsSync(local) && statSync(local).isDirectory()) return { where: local, files: sourceFiles(local), complete: true }
   if (source && local) throw new Error(`${local} doesn't exist`)
   if (offline) throw new Error('offline')
   const base = (source ?? lockValue.source.repo).replace(/\.git$/, '').replace(/\/$/, '')
