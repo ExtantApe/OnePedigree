@@ -12,7 +12,8 @@
       "icons/icon.png"
     ],
     "resources": {
-      "../../../LICENSE": "LICENSE.txt"
+      "../../../LICENSE": "LICENSE.txt",
+      "../../../NOTICE": "NOTICE.txt"
     },
     "windows": {
       "nsis": {
