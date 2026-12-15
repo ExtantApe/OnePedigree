@@ -1,6 +1,6 @@
 # OneOrigin suite guidelines
 
-**Status: accepted by the owner on 2026-11-11 ("A: send it, accept guidelines (Recommended)").** Drafted 2026-11-04. These apply to the five tools of the [OneOrigin suite](README.md): OneTaxonomy, OneLineage, OnePhylogeny, OnePedigree and OneFamily. OneLineage is coming soon: its repo holds the name, license and brand copy, with no code yet. The brand text that used to be hand-copied into each repo's `brand/README.md` now lives in [brand.md](brand.md), and the machine-readable values in [tokens.json](tokens.json). Each tool carries a locked copy of this folder (section 10).
+**Status: accepted by the owner on 2026-11-11 ("A: send it, accept guidelines (Recommended)").** Drafted 2026-11-04. These apply to the four tools of the [OneOrigin suite](README.md): OneTaxonomy, OneLineage, OnePhylogeny and OnePedigree. OneLineage is coming soon: its repo holds the name, license and brand copy, with no code yet. The brand text that used to be hand-copied into each repo's `brand/README.md` now lives in [brand.md](brand.md), and the machine-readable values in [tokens.json](tokens.json). Each tool carries a locked copy of this folder (section 10).
 
 They exist so the tools feel like one suite and keep working together as they change, while each stays its own and none depends on another.
 
@@ -26,7 +26,7 @@ They exist so the tools feel like one suite and keep working together as they ch
 
 ### Palette and marks
 
-The OneOrigin palette and the six marks (the suite, OneTaxonomy, OneLineage, OnePhylogeny, OnePedigree and OneFamily) are in [brand.md](brand.md#palette), with the files in `marks/` and the values in `palette` in `tokens.json`. Approved by the owner on 2026-11-12. Use a tool's text color for text in its color, never the base. Draw the one in teal with its cream center, every time.
+The OneOrigin palette and the five marks (the suite, OneTaxonomy, OneLineage, OnePhylogeny and OnePedigree) are in [brand.md](brand.md#palette), with the files in `marks/` and the values in `palette` in `tokens.json`. Approved by the owner on 2026-11-12. Use a tool's text color for text in its color, never the base. Draw the one in teal with its cream center, every time.
 
 ### Using the marks
 
@@ -45,7 +45,7 @@ These apply wherever a mark appears: READMEs, sites, slides, cards and social im
 | 24 to 31 px | Small | None: too small |
 | Under 24 px | None: too small | None: too small |
 
-- **Several marks together.** Show them at the same size, each in its own square, lined up by the squares with the clear space between them. Don't recenter a drawing inside its square. Order them by the zoom chain: OneTaxonomy, OneLineage, OnePhylogeny, OnePedigree, OneFamily, with the suite mark first or above them when it appears.
+- **Several marks together.** Show them at the same size, each in its own square, lined up by the squares with the clear space between them. Don't recenter a drawing inside its square. Order them by the zoom chain: OneTaxonomy, OneLineage, OnePhylogeny, OnePedigree, with the suite mark first or above them when it appears.
 - **Names beside marks.** Where you can set the text color, set a tool's name in the line color (aubergine on light, pale on dark) or in that tool's text color, never in its base color. Where you can't, as in a README or other Markdown on GitHub, the name stays in the page's own text color, which already meets contrast in both schemes. Don't swap the heading for a picture of the name to get the color: screen readers, search and copying need real text.
 - **Alt text.** When the tool's name is next to the mark, give the image empty alt text so screen readers don't say the name twice. A mark standing alone takes the tool's name as its alt text. Each SVG already carries a title and label.
 
@@ -225,7 +225,7 @@ Each decision with alternatives gets an ADR. Limitations are kept current, and n
 
 ## 9. Parity today
 
-From a review of the first three repos on 2026-11-04, updated on 2026-11-07 after the Mac releases and OnePhylogeny's first npm publish. Bold marks what remains. OneFamily joined the suite on 2026-11-14 and hasn't been reviewed against this table yet, so it has no column; OneLineage gets one when it has code.
+From a review of the first three repos on 2026-11-04, updated on 2026-11-07 after the Mac releases and OnePhylogeny's first npm publish. Bold marks what remains. OneLineage gets a column when it has code.
 
 | Area | OnePedigree | OneTaxonomy | OnePhylogeny |
 | --- | --- | --- | --- |

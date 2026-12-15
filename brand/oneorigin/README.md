@@ -4,7 +4,7 @@
 
 **Good tools for understanding where animals come from, without a subscription.**
 
-OneOrigin is a suite of five independent tools from EXTANT APE. Each does one job and works on its own. Use one or several, in whatever combination fits your work. They run from the widest view to the closest:
+OneOrigin is a suite of four independent tools from EXTANT APE. Each does one job and works on its own. Use one or several, in whatever combination fits your work. They run from the widest view to the closest:
 
 | Tool | The question it answers | Today |
 | --- | --- | --- |
@@ -12,7 +12,6 @@ OneOrigin is a suite of five independent tools from EXTANT APE. Each does one jo
 | [OneLineage](https://github.com/ExtantApe/OneLineage) | How do today's lineages branch from a shared origin? | Coming soon |
 | [OnePhylogeny](https://github.com/ExtantApe/OnePhylogeny) | Given DNA, what does the evidence support, and where does this sample fit? | Early alpha: npm packages, a Payload plugin, a command line and a Mac app |
 | [OnePedigree](https://github.com/ExtantApe/OnePedigree) | How is this individual related to its known relatives? | Early alpha: npm packages, a Payload plugin and a Mac app |
-| [OneFamily](https://github.com/ExtantApe/OneFamily) | Given my DNA matches, how might we be related? | Early: tested on made-up families only, and not released yet |
 
 Every one of them is early. Each repo's README opens with a status note that says what has been tested and what hasn't.
 
@@ -42,10 +41,8 @@ No tool needs another. Connections are optional, and they use plain files or a s
 | **OneTaxonomy alone** | Curated classifications and trees, with views and lessons | npm packages, a Payload plugin and a Mac app |
 | **OnePhylogeny alone** | Fetch records, build reference panels and test samples | npm packages, a Payload plugin, a command line and a Mac app |
 | **OnePedigree alone** | Pedigrees for any species, with GEDCOM, CSV and JSON files | npm packages, a Payload plugin and a Mac app |
-| **OneFamily alone** | Group your DNA matches, then weigh possible family trees with odds | Built and tested on made-up families; not released |
 | **OnePhylogeny + OneTaxonomy** | Trees you build become hypotheses you can check and browse | The export package works. OneTaxonomy's Mac app can't open an exported record yet |
 | **OnePhylogeny + OnePedigree** | Check DNA results against recorded maternal lines, and report conflicts for review | The check package works. Neither Mac app uses it yet |
-| **OneFamily + OnePedigree** | Family trees drawn with OnePedigree's views | Inside OneFamily's Mac app, on made-up data |
 | **OnePedigree + OneTaxonomy** | Pedigrees tied to a curated species list | Planned |
 | **OneLineage with the others** | From a species, to its lineages, to a named animal's family and DNA | Coming soon |
 | **On a website** | Payload plugins and React views on your own site | OneTaxonomy, OnePhylogeny and OnePedigree, published as alphas |
