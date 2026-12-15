@@ -99,6 +99,8 @@ Download the latest `.dmg` from this repository's [Releases](https://github.com/
 - **System Settings:** try to open the app once, then go to System Settings > Privacy & Security, scroll down, click **Open Anyway**, and click **Open** when the warning comes back. Apple says to do this only for an app you trust.
 - **Terminal:** `xattr -dr com.apple.quarantine "/Applications/OnePedigree.app"`
 
+On Windows (64-bit), download the latest `x64-setup.exe` from the same [Releases](https://github.com/ExtantApe/OnePedigree/releases) page and run it. It installs for your account only and doesn't need administrator rights. The installer isn't signed yet, so Windows SmartScreen may say it protected your PC: click **More info**, then **Run anyway**. Do this only for an installer you downloaded from that page. The Windows app updates itself like the Mac app, and you can turn that off in Settings. Uninstall it from Settings > Apps.
+
 Builds: push a `desktop-v*` tag (`.github/workflows/desktop.yml`).
 
 ## Development
@@ -121,4 +123,15 @@ OnePedigree works on its own or with the other OneOrigin tools: [OneTaxonomy](ht
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0). Free for noncommercial use, with attribution; commercial use needs a separate license from EXTANT APE. This license makes OnePedigree source-available. It isn't an open source license. Versions published under MIT before the license changed stay under MIT.
+AGPL 3.0 only (AGPL-3.0-only). Copyright (C) 2026 EXTANT APE. See [LICENSE](LICENSE) and [NOTICE](NOTICE). This is an open source license.
+
+### What this means for you
+
+A plain summary, not the license itself. The LICENSE file is what counts.
+
+- **Researchers, keepers, students and hobbyists:** use it for anything, free. Changes you keep to yourself stay yours.
+- **If you share or sell a copy, changed or not:** give everyone who gets it the full source code under AGPL 3.0, and keep the copyright and license notices.
+- **If you run a changed copy that people use over a network,** such as a website, a Payload site or an app that talks to your server: offer those people the source of your changed version under AGPL 3.0. Running it unchanged needs nothing extra.
+- **If you build it into a larger program and share or host that:** the larger program generally has to be AGPL 3.0 too.
+- **Businesses:** you can use it on these terms, commercial use included. To keep your changes private, ask EXTANT APE about a separate license.
+- **Earlier releases:** versions published under PolyForm Noncommercial 1.0.0, and the oldest ones under MIT, stay under those licenses.

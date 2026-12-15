@@ -40,6 +40,21 @@ describe('a GEDCOM project', () => {
   })
 })
 
+describe('Windows paths', () => {
+  const folder = 'C:\\Users\\made-up\\Trees'
+  beforeEach(() => { disk.clear(); writes.length = 0; disk.set(`${folder}\\family.ged`, GEDCOM) })
+
+  it('names the GEDCOM by its file name and finds it again from its companion', async () => {
+    const project = await openPath(`${folder}\\family.ged`)
+    await saveProject(project)
+    const companion = JSON.parse(disk.get(`${folder}\\family.companion.json`)!)
+    expect(companion.source.file).toBe('family.ged')
+    const back = await openPath(`${folder}\\family.companion.json`)
+    expect(back.kind).toBe('gedcom')
+    if (back.kind === 'gedcom') expect(back.sourcePath).toBe(`${folder}\\family.ged`)
+  })
+})
+
 describe('a file in the companion\'s place', () => {
   beforeEach(() => { disk.clear(); writes.length = 0; disk.set('/made-up/family.ged', GEDCOM) })
 

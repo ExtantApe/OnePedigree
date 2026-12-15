@@ -8,7 +8,7 @@ authors:
     website: "https://github.com/ExtantApe"
 repository-code: "https://github.com/ExtantApe/OnePedigree"
 url: "https://github.com/ExtantApe/OnePedigree#readme"
-license: PolyForm-Noncommercial-1.0.0
+license: AGPL-3.0-only
 keywords:
   - pedigree
   - genealogy

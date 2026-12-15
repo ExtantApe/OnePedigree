@@ -17,7 +17,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { exportAs, ForeignCompanionError, newProject, pickAndOpen, projectDisplay, projectDoc, projectTitle, saveProject, type Display, type Project } from './files'
 import { checkForUpdates, loadSettings, saveSettings, type Appearance, type Settings } from './updates'
 
-const projectFileName = (path: string) => path.split('/').pop() ?? path
+const projectFileName = (path: string) => path.split(/[\\/]/).pop() ?? path
 
 /** Views that only make sense for managed populations (breeding programs), not family trees of people. */
 const NOT_FOR_PEOPLE: readonly PedigreeViewId[] = ['population', 'inbreeding', 'cohort']
