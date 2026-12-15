@@ -99,6 +99,8 @@ Download the latest `.dmg` from this repository's [Releases](https://github.com/
 - **System Settings:** try to open the app once, then go to System Settings > Privacy & Security, scroll down, click **Open Anyway**, and click **Open** when the warning comes back. Apple says to do this only for an app you trust.
 - **Terminal:** `xattr -dr com.apple.quarantine "/Applications/OnePedigree.app"`
 
+On Windows (64-bit), download the latest `x64-setup.exe` from the same [Releases](https://github.com/ExtantApe/OnePedigree/releases) page and run it. It installs for your account only and doesn't need administrator rights. The installer isn't signed yet, so Windows SmartScreen may say it protected your PC: click **More info**, then **Run anyway**. Do this only for an installer you downloaded from that page. The Windows app updates itself like the Mac app, and you can turn that off in Settings. Uninstall it from Settings > Apps.
+
 Builds: push a `desktop-v*` tag (`.github/workflows/desktop.yml`).
 
 ## Development

@@ -1,21 +1,30 @@
-# OnePedigree for Mac: on a desktop-v* tag, build a universal (Apple silicon + Intel)
-# app, sign its update with the updater key, and publish a GitHub release with
-# latest.json, which installed apps check for updates.
+# OnePedigree for Mac and Windows: on a desktop-v* tag, build a universal (Apple silicon + Intel) Mac app and an
+# unsigned Windows installer, sign their updates with the updater key, and publish one GitHub release with
+# latest.json, which installed apps check for updates. The windows job adds its entries to the latest.json the mac
+# job uploaded (tauri-action merges them).
 # Secrets: TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD if set).
 # Apple notarization (APPLE_* secrets) can be added later; until then macOS asks
-# people to confirm the first launch (Open Anyway in Privacy & Security, or xattr on that one app).
+# people to confirm the first launch (Open Anyway in Privacy & Security, or xattr on that one app). The Windows
+# installer isn't code-signed either, so SmartScreen asks people to confirm it (More info, then Run anyway).
+# A pull request that changes this workflow or the app's Tauri folder builds the Windows installer once, to show it
+# still builds. That run has no secrets (so no update signature) and publishes nothing.
 name: Desktop app
 
 on:
   push:
     tags: ['desktop-v*']
   workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/desktop.yml
+      - apps/desktop/src-tauri/**
 
 permissions:
   contents: write
 
 jobs:
   mac:
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -37,19 +46,84 @@ jobs:
         with:
           projectPath: apps/desktop
           tagName: ${{ github.ref_name }}
-          releaseName: 'OnePedigree for Mac ${{ github.ref_name }}'
-          releaseBody: |
-            Download the .dmg below and drag OnePedigree to Applications.
+          # Keep releaseName and releaseBody the same in the windows job: each job sets them on the release.
+          releaseName: 'OnePedigree for Mac and Windows ${{ github.ref_name }}'
+          releaseBody: &release-body |
+            **Mac:** download the .dmg below and drag OnePedigree to Applications.
 
             The app isn't notarized, so macOS blocks the first launch. Use either way past the warning:
 
             - **System Settings:** try to open the app once, then go to System Settings > Privacy & Security, scroll down, click **Open Anyway**, and click **Open** when the warning comes back. Apple says to do this only for an app you trust.
             - **Terminal:** `xattr -dr com.apple.quarantine "/Applications/OnePedigree.app"`
 
-            Installed copies of 0.2.0 or later update themselves; you can turn that off in Settings.
+            **Windows (64-bit):** download the `x64-setup.exe` below and run it. It installs for your account only and doesn't need administrator rights.
 
-            Early alpha. A person hasn't yet worked through this build in the Mac app; only its automated tests have run. See CHANGELOG.md for what changed.
+            The installer isn't signed, so Windows SmartScreen may say it protected your PC. Click **More info**, then **Run anyway**. Do this only for an installer you downloaded from this page.
+
+            Installed Mac copies of 0.2.0 or later, and every Windows copy, update themselves; you can turn that off in Settings.
+
+            Early alpha. A person hasn't yet worked through this build in the Mac or Windows app; only its automated tests have run. See CHANGELOG.md for what changed. Source-available under the PolyForm Noncommercial License 1.0.0; LICENSE is inside the app.
           releaseDraft: false
           prerelease: false
           args: --target universal-apple-darwin
           includeUpdaterJson: true
+
+  # The Windows installer (NSIS, x64, per-user), added to the release the mac job made. It waits for the mac job so the
+  # two never race to create the release; if the Mac build fails, rerun both. tauri.windows.conf.json switches the
+  # bundle to NSIS, puts LICENSE inside the app and sets the updater to install in passive mode (a progress bar, no
+  # questions).
+  windows:
+    if: github.event_name != 'pull_request'
+    needs: mac
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @extantape/onepedigree-core --filter @extantape/onepedigree-react run build
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: 'OnePedigree for Mac and Windows ${{ github.ref_name }}'
+          releaseBody: *release-body
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+
+  # Pull requests only: build the Windows installer without uploading it anywhere.
+  windows-check:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @extantape/onepedigree-core --filter @extantape/onepedigree-react run build
+      # No signing key here, so build without the update archive and its signature.
+      - uses: tauri-apps/tauri-action@v0
+        with:
+          projectPath: apps/desktop
+          args: --config '{"bundle":{"createUpdaterArtifacts":false}}'
