@@ -85,8 +85,12 @@ async function companionAt(path: string): Promise<'none' | 'companion' | 'foreig
   }
 }
 
-const baseName = (path: string) => path.split('/').pop() ?? path
-const dirName = (path: string) => path.slice(0, path.lastIndexOf('/'))
+// Windows paths use backslashes (and sometimes forward slashes too), so split on either.
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path
+const lastSeparator = (path: string) => Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+const dirName = (path: string) => path.slice(0, lastSeparator(path))
+/** A file in the same folder, written with the folder's own separator. */
+const sibling = (path: string, name: string) => path.slice(0, lastSeparator(path) + 1) + name
 const companionPathFor = (gedcomPath: string) => gedcomPath.replace(/\.(ged|gedcom)$/i, '') + '.companion.json'
 
 async function sha256(text: string) {
@@ -128,7 +132,7 @@ export async function openPath(path: string): Promise<Project> {
     return { kind: 'json', path: null, doc: document, display: { parentTerms: 'dam-sire', view: 'pedigree' }, warnings: [`Imported from ${baseName(path)}; save it as a OnePedigree file.`, ...warnings] }
   }
   const raw = JSON.parse(text) as Record<string, unknown>
-  if (isCompanion(raw)) return openGedcom(`${dirName(path)}/${raw.source.file}`, path)
+  if (isCompanion(raw)) return openGedcom(sibling(path, raw.source.file), path)
   return { kind: 'json', path, doc: parsePedigree(text), display: (raw.display ?? {}) as Display, warnings: [] }
 }
 
@@ -155,7 +159,7 @@ export async function saveProject(p: Project, saveAs = false): Promise<Project |
     let companionPath = p.companionPath
     if (saveAs) {
       const stem = baseName(p.sourcePath).replace(/\.(ged|gedcom)$/i, '')
-      const chosen = await saveDialog({ defaultPath: `${dirName(p.sourcePath)}/${stem}.extras.companion.json`, filters: [{ name: 'OnePedigree companion', extensions: ['json'] }] })
+      const chosen = await saveDialog({ defaultPath: sibling(p.sourcePath, `${stem}.extras.companion.json`), filters: [{ name: 'OnePedigree companion', extensions: ['json'] }] })
       if (!chosen) return null
       if (dirName(chosen) !== dirName(p.sourcePath)) throw new Error(`Save the companion in the same folder as ${baseName(p.sourcePath)}, so it can find the GEDCOM.`)
       companionPath = chosen
