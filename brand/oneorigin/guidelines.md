@@ -194,7 +194,7 @@ Each decision with alternatives gets an ADR. Limitations are kept current, and n
 
 ### Licensing
 
-- **The One tools and their plugins:** PolyForm Noncommercial 1.0.0, with a `Required Notice` line in each `LICENSE`.
+- **The One tools and their plugins:** AGPL 3.0 only (AGPL-3.0-only), with a `NOTICE` naming EXTANT APE as the copyright holder.
 - **General Payload plugins:** MIT.
 - **Third-party notices** ship with the code that uses it.
 - **Bundled programs** keep their own licenses and run as separate programs.
@@ -248,7 +248,7 @@ From a review of the first three repos on 2026-11-04, updated on 2026-11-07 afte
 | npm release workflow | Yes | Yes | Yes, first version published by hand |
 | Payload plugin | Yes | **Planned** | Yes |
 | Used by a live site | Yes | **No** | **No** |
-| License | PolyForm Noncommercial | PolyForm Noncommercial | PolyForm Noncommercial |
+| License | AGPL 3.0 only | AGPL 3.0 only | AGPL 3.0 only |
 | `core` compiles without Node types | Yes | Yes | Yes |
 
 "Not checked" means the code wasn't read closely enough to say. OnePedigree and OneTaxonomy's long tasks haven't been reviewed for Cancel.

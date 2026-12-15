@@ -27,7 +27,7 @@ So the OneOrigin tools are built differently.
 - **No account needed.** The Mac apps run on your computer. They use the internet only when you ask for public data or check for updates.
 - **Your files stay yours.** Everything is saved as plain, documented files you can open without us. If we vanished tomorrow, your work would still be readable.
 - **Your source files aren't touched.** Your extra information lives beside them.
-- **The code is source-available.** Anyone can read, change and share it for noncommercial use, with attribution, under [PolyForm Noncommercial](https://polyformproject.org/licenses/noncommercial/1.0.0). A business that wants to use it commercially can ask for a separate license. This is not an open source license.
+- **The code is open source.** Anyone can use, change and share it, for any purpose, under [AGPL 3.0](https://www.gnu.org/licenses/agpl-3.0.html). Anyone who shares a changed version, or runs one that people use over a network, shares its source the same way. A business that wants to keep its changes private can ask for a separate license.
 - **Honesty over polish.** The tools say what they don't know and what a result can't tell you. Unknown stays unknown.
 
 These commitments cover the tools. Services that have real ongoing costs, such as lab testing, are separate and priced as what they are.
