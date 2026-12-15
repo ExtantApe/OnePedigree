@@ -127,3 +127,7 @@ jobs:
         with:
           projectPath: apps/desktop
           args: --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      # The files the app must carry, as the build copied them beside the program.
+      - name: Check the bundled files
+        working-directory: apps/desktop/src-tauri/target/release
+        run: test -s "LICENSE.txt" && ls -l LICENSE.txt
