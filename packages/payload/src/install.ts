@@ -99,6 +99,23 @@ export function assertAdapterOptions(adapter: unknown): void {
   if (v !== undefined && v !== false) throw new Error(OPTION_ON)
 }
 
+const UNSUPPORTED = 'OnePedigree: only the MongoDB adapter (mongooseAdapter() from @payloadcms/db-mongodb) is supported for now, so Payload won’t start with another database adapter.'
+
+/**
+ * Refuses any database adapter but Payload's MongoDB one. The guards are tested on MongoDB only, so another adapter
+ * is refused at start rather than trusted untested. A name that can't be read counts as another adapter.
+ */
+export function assertSupportedAdapter(adapter: unknown): void {
+  if (!adapter || (typeof adapter !== 'object' && typeof adapter !== 'function')) return
+  let name: unknown
+  try {
+    name = Reflect.get(adapter as object, 'name')
+  } catch {
+    throw new Error(UNSUPPORTED)
+  }
+  if (name !== 'mongoose') throw new Error(UNSUPPORTED)
+}
+
 /** Adapter methods that read or that take a where. Lifecycle methods (connect, destroy, migrations, transactions) are left alone. */
 const QUERIES = ['count', 'countGlobalVersions', 'countVersions', 'deleteMany', 'deleteOne', 'deleteVersions', 'find', 'findDistinct', 'findGlobal', 'findGlobalVersions', 'findOne', 'findVersions', 'queryDrafts', 'updateGlobalVersion', 'updateMany', 'updateOne', 'updateVersion', 'upsert'] as const
 
@@ -125,6 +142,8 @@ export function anchorAdapter(payload: Payload, adapter: unknown, own: ResolvedO
   }
   replace('init', (orig) =>
     function (this: unknown, ...a: unknown[]) {
+      assertSupportedAdapter(this)
+      assertSupportedAdapter(db)
       assertAdapterOptions(this)
       assertAdapterOptions(db)
       ensureGuarded(running(), own, ownGuard)
@@ -151,6 +170,7 @@ export function anchorAdapter(payload: Payload, adapter: unknown, own: ResolvedO
 
 /** Every place the plugin sees the running instance: wrap its adapter once, then make sure the running config is guarded. */
 export function checkpoint(payload: Payload, own: ResolvedOptions, ownGuard: unknown): void {
+  assertSupportedAdapter(payload?.db)
   if (payload?.db) anchorAdapter(payload, payload.db, own, ownGuard)
   assertAdapterOptions(payload?.db)
   ensureGuarded(payload, own, ownGuard)
