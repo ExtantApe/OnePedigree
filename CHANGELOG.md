@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **next patched in tests (security alerts).** The Payload plugin now lists `next ~16.4.5` as a dev dependency, so its tests use 16.4.6 instead of the 16.4.3 that Payload's admin UI pulled in. Users bring their own Next.js; the plugin's peer range is unchanged. Host action: none.
+
 - **semver patched (security alert).** pnpm overrides move semver to 6.3.2 and 7.8.6. It reaches only build and test tools. Host action: none.
 
 - **vite patched (security alert).** A pnpm override moves vite from 7.3.7 to 7.3.8. It is a build tool only and doesn't ship in the packages. Host action: none.
