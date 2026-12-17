@@ -46,7 +46,6 @@ The other packages in the table install the same way. The Mac and Windows apps a
 
 The smallest example: check a three-animal pedigree and walk up from one animal.
 
-
 ```ts
 import { getAncestors, indexPedigree, validatePedigree, type PedigreeDocument } from '@extantape/onepedigree-core'
 
