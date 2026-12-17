@@ -1,6 +1,6 @@
 [package]
 name = "onepedigree"
-version = "0.3.0"
+version = "0.4.0"
 description = "OnePedigree for Mac"
 authors = ["EXTANT APE"]
 license-file = "../../../LICENSE"
