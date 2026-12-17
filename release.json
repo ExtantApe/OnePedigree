@@ -1,0 +1,6 @@
+{
+  "products": [
+    { "name": "packages", "version": { "kind": "json", "file": "packages/core/package.json" }, "tagFormat": "v{version}" },
+    { "name": "desktop", "version": { "kind": "json", "file": "apps/desktop/src-tauri/tauri.conf.json" }, "tagFormat": "desktop-v{version}" }
+  ]
+}
