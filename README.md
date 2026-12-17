@@ -1,6 +1,6 @@
-<picture><source media="(prefers-color-scheme: dark)" srcset="brand/oneorigin/marks/onepedigree-dark.svg"><img src="brand/oneorigin/marks/onepedigree-light.svg" alt="" width="96" height="96"></picture>
-
 # OnePedigree
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="brand/oneorigin/marks/onepedigree-dark.svg"><img src="brand/oneorigin/marks/onepedigree-light.svg" alt="" width="96" height="96"></picture>
 
 A species-neutral pedigree framework for humans and other animals (and plants): a portable
 data model, graph validation, bounded ancestry traversal, view projections, automatic
@@ -32,7 +32,19 @@ Part of the [OneOrigin suite](https://github.com/ExtantApe/OnePhylogeny/blob/mai
 - **Identity vs occurrence.** One stored individual may appear several times in a view;
   occurrences always map back to the one identity.
 
-## Quick start
+## Install
+
+You need Node 22 or later. To use the library in your own project:
+
+```bash
+npm install @extantape/onepedigree-core
+```
+
+The other packages in the table install the same way. The Mac and Windows apps are under [OnePedigree for Mac](#onepedigree-for-mac) below.
+
+## Use it
+
+The smallest example: check a three-animal pedigree and walk up from one animal.
 
 ```ts
 import { getAncestors, indexPedigree, validatePedigree, type PedigreeDocument } from '@extantape/onepedigree-core'
@@ -59,6 +71,8 @@ const pedigree: PedigreeDocument = {
 const { valid, issues } = validatePedigree(pedigree)
 const ancestors = getAncestors(indexPedigree(pedigree), 'ember', { maxGenerations: 4 })
 ```
+
+`valid` is `true` when no issue has the severity `error`; `issues` may still hold notices about missing data. `ancestors.individuals` holds `nova` and `atlas`, both at generation 1, and `ancestors.truncated` is `false`.
 
 Large datasets: implement `PedigreeRepository` (`getByIds`, `findChildrenOf`) and call
 `loadNeighborhood()`; it loads a bounded neighborhood one query per generation.
@@ -103,23 +117,37 @@ On Windows (64-bit), download the latest `x64-setup.exe` from the same [Releases
 
 Builds: push a `desktop-v*` tag (`.github/workflows/desktop.yml`).
 
-## Development
+## Develop
+
+From a clone of this repository (Node 22 or later, pnpm):
 
 ```bash
 pnpm install
-pnpm typecheck && pnpm test && pnpm build   # build also writes apps/playground/dist (gallery.html, index.html)
+pnpm build   # also writes apps/playground/dist (gallery.html, index.html)
 ```
 
 `apps/playground` shows every view for every fixture: `dist/gallery.html` (static, server-
 rendered) and `dist/index.html` (interactive; serve the folder, e.g. `python3 -m http.server`).
 
+## Test it
+
+```bash
+pnpm typecheck && pnpm test && pnpm build
+```
+
+A pass is every step exiting 0 with no failing test. This is the order CI runs them in. CI also runs a leak check (`bash scripts/leak-check.sh`) and runs the same steps again on the highest Payload version the plugin supports.
+
 ## Part of the OneOrigin suite
 
-OnePedigree works on its own or with the other OneOrigin tools: [OneTaxonomy](https://github.com/ExtantApe/OneTaxonomy), [OneLineage](https://github.com/ExtantApe/OneLineage) (coming soon) and [OnePhylogeny](https://github.com/ExtantApe/OnePhylogeny). See [the suite](https://github.com/ExtantApe/OnePhylogeny/blob/main/docs/oneorigin/README.md) and its [guidelines](https://github.com/ExtantApe/OnePhylogeny/blob/main/docs/oneorigin/guidelines.md).
+OnePedigree works on its own or with the other OneOrigin tools: [OneTaxonomy](https://github.com/ExtantApe/OneTaxonomy), [OneLineage](https://github.com/ExtantApe/OneLineage) (not built yet) and [OnePhylogeny](https://github.com/ExtantApe/OnePhylogeny). See [the suite](https://github.com/ExtantApe/OnePhylogeny/blob/main/docs/oneorigin/README.md) and its [guidelines](https://github.com/ExtantApe/OnePhylogeny/blob/main/docs/oneorigin/guidelines.md).
 
 ## Documentation
 
 [Architecture](docs/architecture/architecture.md), [scientific invariants](docs/architecture/scientific-invariants.md), [changelog](CHANGELOG.md), [releasing](RELEASING.md).
+
+## Contributing
+
+Work on a branch and open a pull request. CI must pass before it can merge. The project that owns this repo reviews and merges every pull request. Code from outside contributors comes by pull request too. Update this README in the same pull request when a change makes it wrong. Studio standards are at [github.com/ExtantApe/standards](https://github.com/ExtantApe/standards).
 
 ## License
 

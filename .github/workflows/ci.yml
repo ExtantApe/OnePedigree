@@ -3,11 +3,19 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
+# One run per branch or pull request: a newer push cancels the run before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
+    # Draft pull requests are skipped; marking one ready runs it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - name: Leak check (emails and build output; private terms are only checked locally)
@@ -32,7 +40,10 @@ jobs:
   # equal to the top of the peer range in packages/payload/package.json.
   payload-highest:
     name: test (highest supported Payload)
+    # Draft pull requests are skipped; marking one ready runs it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       PAYLOAD_VERSION: 3.94.2
     steps:
