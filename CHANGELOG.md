@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Mutant script back in step with the code.** Three mutants in `packages/payload/scripts/mutants.mjs` (M49, M94, M95) no longer matched the code after earlier fixes, so they were skipped. They now match, and the full run kills all 121. Tests only. Host action: none.
+
 - **Mac and Windows app: Tauri 2.13 (security alert).** The app moves from Tauri 2.12.5 to 2.13.1 with its plugins, which brings GTK 0.19 and clears the glib alert in the Linux build path. No app code changed. Tested: cargo check on Linux, the app's unit tests and typecheck. Not tested: a person using the built app; do that before the next app release. Host action: none.
 
 - **next patched in tests (security alerts).** The Payload plugin now lists `next ~16.4.5` as a dev dependency, so its tests use 16.4.6 instead of the 16.4.3 that Payload's admin UI pulled in. Users bring their own Next.js; the plugin's peer range is unchanged. Host action: none.
