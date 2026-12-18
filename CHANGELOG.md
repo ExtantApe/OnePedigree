@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Payload plugin: MongoDB only, refused otherwise.** The plugin's guards are tested on Payload's MongoDB adapter only, so Payload now refuses to start with any other database adapter (Postgres, SQLite and the rest), with a message naming the MongoDB adapter. Tested: a new unit test, the full plugin suite on MongoDB (613 tests), and a start on SQLite, which is refused. Host action: hosts on another database must stay on the previous version until other adapters are supported.
+
 - **Mutant script back in step with the code.** Three mutants in `packages/payload/scripts/mutants.mjs` (M49, M94, M95) no longer matched the code after earlier fixes, so they were skipped. They now match, and the full run kills all 121. Tests only. Host action: none.
 
 - **Mac and Windows app: Tauri 2.13 (security alert).** The app moves from Tauri 2.12.5 to 2.13.1 with its plugins, which brings GTK 0.19 and clears the glib alert in the Linux build path. No app code changed. Tested: cargo check on Linux, the app's unit tests and typecheck. Not tested: a person using the built app; do that before the next app release. Host action: none.
