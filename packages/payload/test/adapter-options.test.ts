@@ -5,7 +5,7 @@ import { buildConfig, getPayload, handleEndpoints, inMemoryKVAdapter, type Acces
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { onePedigree } from '../src'
-import { assertAdapterOptions } from '../src/install'
+import { assertAdapterOptions, assertSupportedAdapter } from '../src/install'
 import { startPayload, usersCollection } from './helpers'
 
 /**
@@ -193,5 +193,15 @@ describe('database adapter options', () => {
     expect(() => assertAdapterOptions({})).not.toThrow()
     expect(() => assertAdapterOptions({ packageName: '@payloadcms/db-postgres' })).not.toThrow()
     expect(() => assertAdapterOptions(false)).not.toThrow()
+  })
+
+  it('refuses every database adapter but the MongoDB one', () => {
+    const NOT = /OnePedigree: only the MongoDB adapter/
+    expect(() => assertSupportedAdapter({ name: 'mongoose' })).not.toThrow()
+    for (const name of ['postgres', 'sqlite', 'vercel-postgres', 'd1-sqlite', undefined, 7]) expect(() => assertSupportedAdapter({ name })).toThrow(NOT)
+    expect(() => assertSupportedAdapter({})).toThrow(NOT)
+    const unreadable = new Proxy({}, { get: () => { throw new Error('no') } })
+    expect(() => assertSupportedAdapter(unreadable)).toThrow(NOT)
+    expect(() => assertSupportedAdapter(false)).not.toThrow()
   })
 })

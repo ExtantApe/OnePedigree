@@ -243,6 +243,8 @@ return what they may see. Other globals keep your `readVersions` rule.
   later on the 3.94 line (`~3.92.1 || ~3.93.0 || ~3.94.2`), and the same range of `@payloadcms/ui`
   if you use it. The range widens one minor version at a time, after the tests pass on it. On
   3.94.2, Payload itself needs Next.js 16.4.5 or later on the 16 line.
+- Use Payload's MongoDB adapter (`mongooseAdapter()` from `@payloadcms/db-mongodb`). The plugin
+  is tested on MongoDB only, so Payload refuses to start with any other database adapter for now.
 - Leave `allowAdditionalKeys` unset (or `false`) in `mongooseAdapter()`. With it on,
   Payload refuses to start or to answer queries.
 - Add the individuals and cohorts collections before this plugin. In managed mode, let the plugin
@@ -274,7 +276,7 @@ On every write (Admin, REST, GraphQL, Local API, imports):
 - host `rules` (e.g. taxonomy) run on the proposed record;
 - parentage changes are **serialized**: each updates an internal graph-revision global in the
   same transaction, so two concurrent edits that would together form a cycle cannot both commit
-  (requires a MongoDB replica set or another adapter with transactions).
+  (requires a MongoDB replica set, so that transactions are on).
 
 The pedigree endpoint's `revision` is a fingerprint of what that requester received. It changes
 when their view changes and only then, so use it as a cache key and compare it for equality only.
