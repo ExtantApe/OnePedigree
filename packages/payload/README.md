@@ -239,10 +239,11 @@ return what they may see. Other globals keep your `readVersions` rule.
 
 ## Setup requirements
 
-- Use Payload 3.92.1 or later on the 3.92 line, 3.93.0 or later on the 3.93 line, or 3.94.2 or
-  later on the 3.94 line (`~3.92.1 || ~3.93.0 || ~3.94.2`), and the same range of `@payloadcms/ui`
-  if you use it. The range widens one minor version at a time, after the tests pass on it. On
-  3.94.2, Payload itself needs Next.js 16.4.5 or later on the 16 line.
+- Use Payload 3.92.1 or later on the 3.92 line, 3.93.0 or later on the 3.93 line, 3.94.2 or
+  later on the 3.94 line, or any release on the 3.95, 3.96 and 3.97 lines
+  (`~3.92.1 || ~3.93.0 || ~3.94.2 || ~3.95.0 || ~3.96.0 || ~3.97.0`), and the same range of
+  `@payloadcms/ui` if you use it. The range widens one minor version at a time, after the tests
+  pass on it. From 3.94.2, Payload itself needs Next.js 16.4.5 or later on the 16 line.
 - Use Payload's MongoDB adapter (`mongooseAdapter()` from `@payloadcms/db-mongodb`). The plugin
   is tested on MongoDB only, so Payload refuses to start with any other database adapter for now.
 - Leave `allowAdditionalKeys` unset (or `false`) in `mongooseAdapter()`. With it on,
@@ -324,7 +325,7 @@ role fields) in production; the standard fields declare it.
 
 **On its own:** the plugin needs only Payload. It doesn't need OnePhylogeny, OneTaxonomy or any EXTANT APE Payload plugin.
 
-**Needs:** Payload `~3.92.1 || ~3.93.0 || ~3.94.2` and React `>=19` as peer dependencies, with `@payloadcms/ui` optional on the same Payload range. That covers Payload 3.92 and 3.93, and 3.94.2 or a later 3.94 release. A site on 3.95 or later can't install this version. No other EXTANT APE plugin is required.
+**Needs:** Payload `~3.92.1 || ~3.93.0 || ~3.94.2 || ~3.95.0 || ~3.96.0 || ~3.97.0` and React `>=19` as peer dependencies, with `@payloadcms/ui` optional on the same Payload range. That covers Payload 3.92 and 3.93, 3.94.2 or a later 3.94 release, and 3.95 to 3.97. A site on 3.98 or later can't install this version. No other EXTANT APE plugin is required.
 
 **Works with:** no other plugin is wired to it yet.
 

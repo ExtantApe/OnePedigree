@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Payload plugin: Payload 3.95 to 3.97 supported, and the last mongodb alerts cleared.** The peer range adds `~3.95.0 || ~3.96.0 || ~3.97.0`. The tests now lock to Payload 3.97.0 (mongoose 9, mongodb 7), which clears the `mongodb` 6.x alerts in the test setup, and CI also runs the suite on the lowest supported Payload, 3.92.1. The pnpm mongoose override now applies only below mongoose 9. Payload 3.95 fixed how a key with a locale code before a relationship resolves; the guard follows Payload, so on 3.95 and later such a key that reaches a parent field is treated like any other path to one. No plugin code changed. Tested: typecheck and the full suite (613) on 3.95.0, 3.96.0 and 3.97.0, the mutant script on 3.97.0 (121 of 121 killed), the resolver and differential files on 3.92.1 too. Host action: none; hosts on 3.95 to 3.97 can now install the plugin.
+
 - **Payload plugin: MongoDB only, refused otherwise.** The plugin's guards are tested on Payload's MongoDB adapter only, so Payload now refuses to start with any other database adapter (Postgres, SQLite and the rest), with a message naming the MongoDB adapter. Tested: a new unit test, the full plugin suite on MongoDB (613 tests), and a start on SQLite, which is refused. Host action: hosts on another database must stay on the previous version until other adapters are supported.
 
 - **Mutant script back in step with the code.** Three mutants in `packages/payload/scripts/mutants.mjs` (M49, M94, M95) no longer matched the code after earlier fixes, so they were skipped. They now match, and the full run kills all 121. Tests only. Host action: none.
