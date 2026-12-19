@@ -2,9 +2,10 @@ import { buildVersionCollectionFields, getLocalizedPaths } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { startFixture, type Ctx } from './differential.fixture'
+import { localeSegmentKept } from './payload-version'
 
 /**
- * What the query guard relies on in Payload's `getLocalizedPaths` (the peer range allows 3.92.1, 3.93.0 and 3.94.2 and later patches of each). If a
+ * What the query guard relies on in Payload's `getLocalizedPaths` (the peer range allows 3.92.1, 3.93.0, 3.94.2, 3.95.0, 3.96.0 and 3.97.0 and later patches of each). If a
  * Payload release changes any of these, this file fails before the guard quietly stops seeing a parent field.
  */
 describe('getLocalizedPaths shape', () => {
@@ -41,9 +42,9 @@ describe('getLocalizedPaths shape', () => {
     expect(summary('weighings', 'meta.animal.dam')).toEqual(['weighings:animal:meta.animal:complete', 'animals:dam:dam:complete'])
   })
 
-  it('drops the segment after a locale code on a relationship (Payload skips one segment too many)', () => {
+  it('drops the segment after a locale code on a relationship before Payload 3.95, and keeps it from 3.95', () => {
     // Pinned on purpose: the guard classifies what the database builder will run, and both read this same function.
-    expect(summary('weighings', 'lherd.en.dam')).toEqual(['weighings:lherd:lherd.en:complete'])
+    expect(summary('weighings', 'lherd.en.dam')).toEqual(localeSegmentKept ? ['weighings:lherd:lherd.en:complete', 'animals:dam:dam:complete'] : ['weighings:lherd:lherd.en:complete'])
   })
 
   it('marks polymorphic paths and unknown keys invalid', () => {

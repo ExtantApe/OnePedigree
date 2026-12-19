@@ -50,9 +50,9 @@
     }
   },
   "devDependencies": {
-    "@payloadcms/db-mongodb": "3.92.1",
+    "@payloadcms/db-mongodb": "3.97.0",
     "mongodb-memory-server": "^11.3.0",
-    "payload": "^3.92.1"
+    "payload": "^3.97.0"
   },
   "engines": {
     "node": ">=22"

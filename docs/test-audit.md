@@ -86,6 +86,13 @@ Each audit lists what this repo promises, the tests that prove it, and the gaps:
 - Gaps added: M36 to M46 in `scripts/mutants.mjs` each remove or weaken one part of the check (on queries, on `init`, at checkpoints, which values count as on, reading through the prototype chain, unreadable values, caching, the object a query runs on, and checking after the config is guarded). Every one is killed by `adapter-options`. Each new test except the two controls fails with the check turned off.
 - Gaps skipped (and why): an outer adapter that hands queries to a separate inner adapter instance isn't seen by the check, and is stated in the design notes. A value changed while a query is running isn't covered. Databases other than MongoDB have no such option and aren't tested.
 
+## 2026-12-19: Payload 3.95, 3.96 and 3.97
+
+- Promises: the peer range (`~3.92.1 || ~3.93.0 || ~3.94.2 || ~3.95.0 || ~3.96.0 || ~3.97.0`) only names minors where the full suite, the differential tests and the mutants pass. The lockfile now holds the top of the range (3.97.0, mongoose 9, mongodb 7), which clears the `mongodb` 6.x alerts in the test setup.
+- Covered: typecheck and the full suite (613) on 3.95.0, 3.96.0 and 3.97.0; `scripts/mutants.mjs` on 3.97.0 (121 of 121 killed); `resolver-shape` and both differential files on 3.95.0, 3.97.0 and the lowest, 3.92.1. CI now runs the suite on the locked 3.97.0 and again with 3.92.1 installed.
+- Gaps added: Payload 3.95 fixed `getLocalizedPaths`, which used to skip one segment too many after a locale code, so `lherd.en.dam` now resolves on to `dam`. The guard reads the same function, so it now treats that key like any other path to a parent field: omit refuses it, exactly as it refuses `lgrp.en.herd.dam`. `resolver-shape` and the K8 differential test now pin the old answer before 3.95 and the new one from 3.95 (`test/payload-version.ts`).
+- Gaps skipped (and why): the mutants ran on 3.97.0 only, not on 3.95.0 or 3.96.0. Patches after 3.95.0, 3.96.0 and 3.97.0 are inside the range and untested.
+
 ## 2026-11-28: Payload 3.93 and 3.94
 
 - Promises: the peer range (`~3.92.1 || ~3.93.0 || ~3.94.2`) only names minors where the full suite, the differential tests and the mutants pass.

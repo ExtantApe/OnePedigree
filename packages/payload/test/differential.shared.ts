@@ -1,3 +1,4 @@
+import { localeSegmentKept } from './payload-version'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { seedRows } from './differential.rows'
@@ -42,13 +43,23 @@ export function differentialTests(mode: Mode) {
       expect(bad).toEqual([])
     })
 
-    it('K8: exists on lherd.en.dam is a filter on lherd itself, because Payload drops the segment after a locale', async () => {
-      // getLocalizedPaths skips one segment too many after a locale code, so the key resolves to the (non-parent) herd
-      // field. It names no parent, so both modes answer it, and it answers exactly like where[lherd.en][exists].
+    it('K8: exists on lherd.en.dam follows what Payload resolves the key to', async () => {
       const a = await c.call('/weighings/count?where[lherd.en.dam][exists]=true')
-      const b = await c.call('/weighings/count?where[lherd.en][exists]=true')
-      expect(a.status).toBe(200)
-      expect(a.body).toEqual(b.body)
+      if (!localeSegmentKept) {
+        // Before 3.95, getLocalizedPaths skips one segment too many after a locale code, so the key resolves to the
+        // (non-parent) herd field. It names no parent, so both modes answer it, exactly like where[lherd.en][exists].
+        const b = await c.call('/weighings/count?where[lherd.en][exists]=true')
+        expect(a.status).toBe(200)
+        expect(a.body).toEqual(b.body)
+        return
+      }
+      // From 3.95 the key reaches dam through the localized relationship, so it is treated like any other path to a
+      // parent field: omit refuses it, exactly as it refuses lgrp.en.herd.dam, and placeholder answers it.
+      const same = await c.call('/weighings/count?where[lgrp.en.herd.dam][exists]=true')
+      expect(a.status).toBe(same.status)
+      expect(a.body).toEqual(same.body)
+      if (mode === 'omit') expect(a.status).toBe(400)
+      else expect(a.status).toBe(200)
     })
 
     it('refuses to sort or take distinct values by a parent field, on every transport', async () => {
