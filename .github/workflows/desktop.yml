@@ -25,7 +25,7 @@ permissions:
 jobs:
   mac:
     if: github.event_name != 'pull_request'
-    runs-on: macos-latest
+    runs-on: macos-latest  # github-hosted: release build
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -75,7 +75,7 @@ jobs:
   windows:
     if: github.event_name != 'pull_request'
     needs: mac
-    runs-on: windows-latest
+    runs-on: windows-latest  # github-hosted: release build
     defaults:
       run:
         shell: bash
@@ -106,7 +106,7 @@ jobs:
   # Pull requests only: build the Windows installer without uploading it anywhere.
   windows-check:
     if: github.event_name == 'pull_request'
-    runs-on: windows-latest
+    runs-on: windows-latest  # github-hosted: release build
     permissions:
       contents: read
     defaults:

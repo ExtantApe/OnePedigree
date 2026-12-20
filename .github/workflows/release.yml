@@ -12,7 +12,7 @@ on:
 permissions: {}
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # github-hosted: release build
     permissions:
       contents: read
     steps:
@@ -94,7 +94,7 @@ jobs:
   # Publishes what the build job packed. It installs nothing from the project and runs none of its scripts.
   publish:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # github-hosted: release build
     timeout-minutes: 10
     environment: npm-publish
     permissions:
