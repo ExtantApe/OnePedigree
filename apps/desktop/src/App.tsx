@@ -14,6 +14,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { ask } from '@tauri-apps/plugin-dialog'
 import { useEffect, useMemo, useState } from 'react'
 
+import { ExportMenu } from './ExportMenu'
 import { exportAs, ForeignCompanionError, newProject, pickAndOpen, projectDisplay, projectDoc, projectTitle, saveProject, type Display, type Project } from './files'
 import { checkForUpdates, loadSettings, saveSettings, type Appearance, type Settings } from './updates'
 
@@ -246,21 +247,7 @@ export function App() {
           Save{dirty ? ' •' : ''}
         </button>
         {project?.kind === 'json' && <button onClick={() => save(true)}>Save as…</button>}
-        <select
-          aria-label="Export"
-          value=""
-          disabled={!project}
-          onChange={(e) => {
-            const format = e.target.value
-            if (project && (format === 'gedcom' || format === 'json')) exportAs(project, format)
-          }}
-        >
-          <option value="" disabled>
-            Export…
-          </option>
-          <option value="gedcom">GEDCOM</option>
-          <option value="json">JSON</option>
-        </select>
+        <ExportMenu disabled={!project} onExport={(format) => project && exportAs(project, format)} />
         {project && (
           <>
             <label>
