@@ -246,12 +246,21 @@ export function App() {
           Save{dirty ? ' •' : ''}
         </button>
         {project?.kind === 'json' && <button onClick={() => save(true)}>Save as…</button>}
-        <button onClick={() => project && exportAs(project, 'gedcom')} disabled={!project}>
-          Export GEDCOM
-        </button>
-        <button onClick={() => project && exportAs(project, 'json')} disabled={!project}>
-          Export JSON
-        </button>
+        <select
+          aria-label="Export"
+          value=""
+          disabled={!project}
+          onChange={(e) => {
+            const format = e.target.value
+            if (project && (format === 'gedcom' || format === 'json')) exportAs(project, format)
+          }}
+        >
+          <option value="" disabled>
+            Export…
+          </option>
+          <option value="gedcom">GEDCOM</option>
+          <option value="json">JSON</option>
+        </select>
         {project && (
           <>
             <label>
@@ -408,14 +417,12 @@ export function App() {
                       <label className="app-field">
                         Sex <input value={person.sex ?? ''} onChange={(e) => updatePerson({ sex: e.target.value || null })} placeholder="female, male, unknown…" />
                       </label>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <label className="app-field">
-                          Born <input value={String((person.data as Record<string, unknown> | undefined)?.born ?? '')} onChange={(e) => setData('born', e.target.value)} placeholder="2020 or 2020-05-14" />
-                        </label>
-                        <label className="app-field">
-                          Died <input value={String((person.data as Record<string, unknown> | undefined)?.died ?? '')} onChange={(e) => setData('died', e.target.value)} placeholder="Year or date" />
-                        </label>
-                      </div>
+                      <label className="app-field">
+                        Born <input value={String((person.data as Record<string, unknown> | undefined)?.born ?? '')} onChange={(e) => setData('born', e.target.value)} placeholder="2020 or 2020-05-14" />
+                      </label>
+                      <label className="app-field">
+                        Died <input value={String((person.data as Record<string, unknown> | undefined)?.died ?? '')} onChange={(e) => setData('died', e.target.value)} placeholder="Year or date" />
+                      </label>
                       {(['mother', 'father'] as const).map((role) => (
                         <label key={role} className="app-field">
                           {role === 'mother' ? terms.maternal : terms.paternal}
@@ -454,7 +461,7 @@ export function App() {
                       addField()
                     }}
                   >
-                    <input value={newField} onChange={(e) => setNewField(e.target.value)} placeholder="New field (e.g. Morph, Microchip)" style={{ flex: 1 }} />
+                    <input value={newField} onChange={(e) => setNewField(e.target.value)} aria-label="New field" placeholder="e.g. Morph or Microchip" style={{ flex: 1 }} />
                     <button type="submit" disabled={!newField.trim()}>
                       Add
                     </button>
